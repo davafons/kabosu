@@ -64,6 +64,17 @@ class MemoryTest < Minitest::Test
     assert_operator ObjectSpace.memsize_of(dict), :>, 0
   end
 
+  # The parts of a split read the text of the list they were split from: that
+  # buffer is counted once, by its owner.
+  def test_a_split_list_does_not_count_the_input_it_shares
+    list = Kabosu::Dictionary.new(system_dict: @path).tokenizer.tokenize("#{"あ" * 3000}東京都")
+    parts = list.last.split(mode: :a)
+
+    assert_equal %w[東京 都], parts.surfaces
+    assert_operator ObjectSpace.memsize_of(native(parts)), :<, ObjectSpace.memsize_of(native(list)) / 10
+    assert_operator ObjectSpace.memsize_of(native(parts)), :>, 0
+  end
+
   # Ruby raises Thread#raise, Timeout and Thread#kill from the point where a
   # call takes the GVL back. That jump used to skip the cleanup: each
   # interrupted call of a 45 KB text left its analyzer, its result and a

@@ -57,6 +57,17 @@ exposes **byte** offsets as `begin`/`end`. Code ported from SudachiPy that calls
 `char_range` (`text[m.char_range] == m.surface`) and `byte_range` make either
 kind hard to get wrong.
 
+Byte offsets are offsets into the UTF-8 text that was analyzed. For a String
+in another encoding that is its transcription, so `byteslice` the transcoded
+text, or use the character offsets.
+
+**Equality is by value.** SudachiPy morphemes compare by identity: two reads
+of `morphemes[0]` are different, unequal objects. In kabosu `==`, `eql?` and
+`hash` compare the word: the same entry of the same dictionary with the same
+surface and offsets. So `list[0] == list.to_a[0]`, a morpheme works as a Hash
+key, and morphemes of two different texts are equal when the same word sits
+at the same offsets with the same surface in both. Use `equal?` for identity.
+
 **`split` takes keywords.** `m.split(mode: :a)` and
 `m.split(mode: :a, add_single: true)`, with SudachiPy's default
 (`add_single: false`: a morpheme with no finer split gives an empty list).

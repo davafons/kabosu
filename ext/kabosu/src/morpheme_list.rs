@@ -24,6 +24,9 @@ pub(crate) struct RbMorphemeList {
     pos_table: PosTable,
     /// The lattice path cost, for lists that are a tokenization result.
     path_cost: Option<i32>,
+    /// False for a list split from another one: the input buffer belongs to,
+    /// and is counted by, the list it was split from.
+    owns_input: bool,
     reported_bytes: isize,
 }
 
@@ -64,10 +67,25 @@ const INPUT_BYTES_PER_TEXT_BYTE: usize = 40;
 impl RbMorphemeList {
     /// Wraps an analysis that owns its input (a tokenization or a lookup).
     pub(crate) fn new(list: Analysis, pos_table: PosTable, path_cost: Option<i32>) -> Self {
+        Self::reported(list, pos_table, path_cost, true)
+    }
+
+    /// Wraps a list that shares its input with the list it was split from.
+    pub(crate) fn sharing_input(list: Analysis, pos_table: PosTable) -> Self {
+        Self::reported(list, pos_table, None, false)
+    }
+
+    fn reported(
+        list: Analysis,
+        pos_table: PosTable,
+        path_cost: Option<i32>,
+        owns_input: bool,
+    ) -> Self {
         let mut this = Self {
             list,
             pos_table,
             path_cost,
+            owns_input,
             reported_bytes: 0,
         };
         this.reported_bytes = this.native_bytes() as isize;
@@ -75,19 +93,13 @@ impl RbMorphemeList {
         this
     }
 
-    /// Wraps a list that shares its input with the list it was split from.
-    pub(crate) fn sharing_input(list: Analysis, pos_table: PosTable) -> Self {
-        Self {
-            list,
-            pos_table,
-            path_cost: None,
-            reported_bytes: 0,
-        }
-    }
-
     fn native_bytes(&self) -> usize {
-        self.list.len() * size_of::<ResultNode>()
-            + self.list.surface().len() * INPUT_BYTES_PER_TEXT_BYTE
+        let nodes = self.list.len() * size_of::<ResultNode>();
+        if self.owns_input {
+            nodes + self.list.surface().len() * INPUT_BYTES_PER_TEXT_BYTE
+        } else {
+            nodes
+        }
     }
 
     pub(crate) fn analysis(&self) -> &Analysis {

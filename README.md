@@ -58,7 +58,7 @@ morpheme.end_c               # => 3                - end character offset
 morpheme.char_range          # => 0...3            - text[m.char_range] == m.surface
 morpheme.begin               # => 0                - start BYTE offset
 morpheme.end                 # => 9                - end BYTE offset
-morpheme.byte_range          # => 0...9            - text.byteslice(m.byte_range) == m.surface
+morpheme.byte_range          # => 0...9            - text.byteslice(m.byte_range) == m.surface (UTF-8 text)
 morpheme.system?             # => true             - from system dictionary?
 morpheme.user?               # => false            - from user dictionary?
 
@@ -103,9 +103,9 @@ sudachi.rs 0.7 changed the binary dictionary format, so a 0.6 setup needs three 
 
 Other visible changes: `Dictionary#lookup` normalizes the query first (`ｶﾎﾞｽ` finds カボス), joined numerals and katakana carry an OOV `word_id` instead of `4294967295`, and a custom config that names no `char.def`/`unk.def` falls back to the files built into sudachi.rs.
 
-## Upgrading to 0.7.0.2
+## Upgrading to 0.7.0.2 (unreleased)
 
-The fourth version number is kabosu's own; this release reworks the binding and changes some of its API. Tokenization output is the same. Details and the list of fixes are in [CHANGELOG.md](CHANGELOG.md).
+The fourth version number is kabosu's own; the next release reworks the binding and changes some of its API. Tokenization output is the same. Details and the list of fixes are in [CHANGELOG.md](CHANGELOG.md).
 
 | Before | Now |
 |---|---|
@@ -172,7 +172,7 @@ A mode is `:a`, `:b` or `:c` (also `Kabosu::MODE_A/B/C`, or a String in either c
 
 sudachi.rs indexes its input with 16-bit offsets, so one `tokenize` call takes at most **49,149 bytes** of UTF-8 (about 16,000 kana or kanji). Longer input raises `Kabosu::TokenizationError`; split it first, for example with `Kabosu.split_sentences`. The same limit applies to `Dictionary#lookup` and `#normalize`.
 
-Text must be valid UTF-8 (or another encoding Ruby can transcode to it). Invalid bytes and binary Strings raise `EncodingError`.
+Text must be valid UTF-8 (or another encoding Ruby can transcode to it). Invalid bytes and binary Strings raise `EncodingError`. Text in another encoding is analyzed as its UTF-8 transcription, and byte offsets (`begin`, `end`, `byte_range`) count bytes of that transcription, not of the String you passed: slice `text.encode("UTF-8")` with them, or use the character offsets (`begin_c`, `end_c`, `char_range`), which are the same in any encoding.
 
 | Error | Raised when |
 |---|---|
@@ -279,7 +279,7 @@ Kabosu::PosMatcher.new(["動詞"], ["形容詞"])
 m = tokenizer.tokenize("住んでいた").first   # 住ん
 m.dictionary_form_morpheme                   # the 住む entry itself: POS, reading, ids…
 tokenizer.tokenize("附属").first.normalized_form_morpheme.surface # => "付属"
-# A word that is its own form (and any OOV word) returns itself.
+# A word that is its own form (and any OOV word of a tokenization) returns itself.
 
 # Every entry in the loaded dictionaries, lazily (millions for `full`)
 dict.entries.lazy.select(&:user?).first(10)

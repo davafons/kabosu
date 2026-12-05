@@ -288,8 +288,10 @@ impl RbMorpheme {
     }
 
     // The dictionary entry this morpheme's dictionary/normalized form refers
-    // to, as a standalone morpheme. A word that is its own form (and any OOV
-    // word) answers with itself, the same object.
+    // to, as a standalone morpheme. A word of an analysis that is its own
+    // form (and any OOV word of one) answers with itself, the same object. A
+    // standalone morpheme always answers with a new object: the entry of the
+    // form, or for a hand-made OOV morpheme a copy of itself.
     fn form_morpheme(
         ruby: &Ruby,
         rb_self: Obj<Self>,

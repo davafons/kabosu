@@ -5,7 +5,9 @@ module Kabosu
   # A list that comes from the analyzer is lazy. The analysis result lives in
   # native memory and Morpheme objects are only made when asked for: one for
   # `list[i]`, all of them when the list is iterated, and none by the bulk
-  # readers such as #surfaces. An index always answers with the same object.
+  # readers such as #surfaces. An index answers with the same object each
+  # time; only threads racing to be the first to read a list can each get an
+  # object of their own for an index, and those are == and interchangeable.
   class MorphemeList
     include Enumerable
 
