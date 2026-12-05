@@ -47,7 +47,8 @@ class IntegrationTest < Minitest::Test
   def test_morpheme_split_invalid_mode_raises
     m = @tok_c.tokenize("東京").first
     assert_raises(ArgumentError) { m.split(mode: :x) }
-    assert_raises(ArgumentError) { m.split(mode: "A") }
+    assert_raises(ArgumentError) { m.split(mode: "AB") }
+    assert_raises(ArgumentError) { m.split(mode: 1) }
   end
 
   # ── Kabosu.tokenize convenience ──

@@ -229,12 +229,12 @@ impl RbDictionary {
 
     pub(crate) fn create(
         &self,
-        mode_str: Option<String>,
+        mode: Option<Value>,
         fields: Option<Value>,
         debug: Option<bool>,
     ) -> Result<RbTokenizer, Error> {
         let subset = parse_subset(fields)?;
-        let mode = parse_mode(mode_str.as_deref())?;
+        let mode = parse_mode(mode)?;
         Ok(RbTokenizer::new(
             self.inner.clone(),
             self.pos_table,

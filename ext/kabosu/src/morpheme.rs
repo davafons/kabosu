@@ -303,10 +303,10 @@ impl RbMorpheme {
     pub(crate) fn split(
         ruby: &Ruby,
         rb_self: &Self,
-        mode: Option<String>,
+        mode: Option<Value>,
         add_single: bool,
     ) -> Result<Value, Error> {
-        let mode = parse_mode(mode.as_deref())?;
+        let mode = parse_mode(mode)?;
 
         match &rb_self.backing {
             Backing::Listed { list, index } => {

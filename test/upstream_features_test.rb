@@ -128,8 +128,8 @@ class UpstreamFeaturesTest < Minitest::Test
   def test_user_data_and_split_c_are_selectable_fields
     fields = @dict.create(fields: %i[user_data split_c]).fields
 
-    assert_includes fields, "user_data"
-    assert_includes fields, "split_c"
+    assert_includes fields, :user_data
+    assert_includes fields, :split_c
   end
 
   def test_a_user_dictionary_only_loads_with_its_own_system_dictionary

@@ -1,4 +1,4 @@
-use magnus::{gc, DataTypeFunctions, Error, RArray, RString, Ruby, TypedData};
+use magnus::{gc, DataTypeFunctions, Error, RArray, RString, Ruby, Symbol, TypedData};
 use std::mem::size_of;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use sudachi::analysis::mlist::MorphemeList;
@@ -10,7 +10,7 @@ use crate::dictionary::{Dict, PosTable};
 use crate::errors::{panic_message, tokenization_error};
 use crate::morpheme_list::RbMorphemeList;
 use crate::nogvl::{report_native_memory, without_gvl};
-use crate::parsing::{push_utf8, subset_to_array};
+use crate::parsing::{mode_symbol, push_utf8, subset_to_array};
 
 type Analyzer = StatefulTokenizer<Dict>;
 
@@ -95,11 +95,18 @@ impl RbTokenizer {
         subset: InfoSubset,
         debug: bool,
     ) -> Self {
+        // What sudachi.rs itself turns the request into: see
+        // `StatefulTokenizer::set_subset`.
+        let mode_subset = match mode {
+            Mode::A => InfoSubset::SPLIT_A,
+            Mode::B => InfoSubset::SPLIT_B,
+            Mode::C => InfoSubset::empty(),
+        };
         Self {
             pool: AnalyzerPool {
                 dict,
                 mode,
-                subset,
+                subset: (subset | mode_subset).normalize(),
                 debug,
                 idle: Mutex::new(Vec::new()),
             },
@@ -140,10 +147,12 @@ impl RbTokenizer {
         Ok(RbMorphemeList::new(list, self.pos_table, Some(path_cost)))
     }
 
-    pub(crate) fn mode(&self) -> String {
-        self.pool.mode.to_string()
+    pub(crate) fn mode(ruby: &Ruby, rb_self: &Self) -> Symbol {
+        mode_symbol(ruby, rb_self.pool.mode)
     }
 
+    /// The word-info fields this tokenizer loads: the ones it was asked for
+    /// plus those they and the split mode depend on.
     pub(crate) fn fields(ruby: &Ruby, rb_self: &Self) -> Result<RArray, Error> {
         subset_to_array(ruby, rb_self.pool.subset)
     }

@@ -49,20 +49,6 @@ module Kabosu
   MODE_C = :c
   private_constant :NativeMorphemeList
 
-  def self.normalize_mode(mode, param_name: "mode")
-    case mode
-    when :a
-      "A"
-    when :b
-      "B"
-    when :c
-      "C"
-    else
-      raise ArgumentError, "invalid #{param_name} #{mode.inspect}; expected :a, :b, or :c"
-    end
-  end
-  private_class_method :normalize_mode
-
   # ── Dictionary: keyword API and management ──
 
   class Dictionary
@@ -121,16 +107,11 @@ module Kabosu
       debug = options.fetch(:debug, false)
       projection = options.fetch(:projection, nil)
 
-      raise ArgumentError, "fields must be an Array<String|Symbol> or nil" unless fields.nil? || fields.is_a?(Array)
-      if fields&.any? { !(_1.is_a?(String) || _1.is_a?(Symbol)) }
-        raise ArgumentError, "fields must contain only String or Symbol values"
-      end
       raise ArgumentError, "debug must be true or false" unless [true, false].include?(debug)
-
       raise NotImplementedError, "projection is not supported yet" unless projection.nil?
 
-      mode_str = Kabosu.__send__(:normalize_mode, mode)
-      _create(mode_str, fields, debug)
+      fields = fields.to_a if fields.is_a?(Enumerable)
+      _create(mode, fields, debug)
     end
 
     def lookup(text)
@@ -189,8 +170,7 @@ module Kabosu
     def split(mode: MODE_C, add_single: true)
       raise ArgumentError, "add_single must be true or false" unless [true, false].include?(add_single)
 
-      mode_str = Kabosu.__send__(:normalize_mode, mode)
-      MorphemeList.new(_split(mode_str, add_single))
+      MorphemeList.new(_split(mode, add_single))
     end
   end
 

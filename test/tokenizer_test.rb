@@ -1,5 +1,6 @@
 require_relative "test_helper"
 require "kabosu"
+require "set"
 
 class TokenizerTest < Minitest::Test
   include RequiresDictionary
@@ -90,22 +91,105 @@ class TokenizerTest < Minitest::Test
 
   # ── mode ──
 
-  def test_mode_returns_string
-    assert_equal "C", @tok_c.mode
-    assert_equal "A", @tok_a.mode
+  def test_mode_is_the_symbol_it_was_created_with
+    assert_equal :c, @tok_c.mode
+    assert_equal :a, @tok_a.mode
+    assert_equal Kabosu::MODE_B, @dict.create(mode: Kabosu::MODE_B).mode
+    assert_equal :c, @dict.create.mode
+    assert_equal :c, @dict.create(mode: nil).mode
+  end
+
+  def test_mode_round_trips
+    %i[a b c].each do |mode|
+      assert_equal mode, @dict.create(mode: @dict.create(mode: mode).mode).mode
+    end
+  end
+
+  def test_mode_accepts_symbols_and_strings_in_either_case
+    [:a, :A, "a", "A"].each do |mode|
+      assert_equal :a, @dict.create(mode: mode).mode, "mode: #{mode.inspect}"
+      assert_equal %w[東京 都], @dict.create(mode: mode).tokenize("東京都").surfaces
+      assert_equal %w[東京 都], @tok_c.tokenize("東京都").first.split(mode: mode).surfaces
+    end
   end
 
   def test_invalid_mode_raises_argument_error
-    assert_raises(ArgumentError) { @dict.create(mode: :x) }
-    assert_raises(ArgumentError) { @dict.create(mode: "A") }
+    [:x, "AB", "", 1, [:a]].each do |mode|
+      error = assert_raises(ArgumentError, "mode: #{mode.inspect}") { @dict.create(mode: mode) }
+      assert_match(/invalid mode #{Regexp.escape(mode.inspect)}; expected :a, :b or :c/, error.message)
+    end
+  end
+
+  # ── fields ──
+
+  ALL_FIELDS = %i[surface pos_id normalized_form dictionary_form reading_form head_word_length
+                  split_a split_b split_c word_structure synonym_group_ids user_data].freeze
+
+  def test_fields_default_to_everything
+    assert_equal ALL_FIELDS, @tok_c.fields
+    assert_equal ALL_FIELDS, @dict.create(fields: nil).fields
   end
 
   def test_fields_can_be_set_and_read
     tok = @dict.create(mode: :c, fields: %i[surface pos_id])
-    assert_includes tok.fields, "surface"
-    assert_includes tok.fields, "pos_id"
-    refute_includes tok.fields, "reading_form"
+
+    assert_equal %i[surface pos_id], tok.fields
     assert_raises(NoMethodError) { tok.fields = %i[surface pos_id reading_form] }
+  end
+
+  def test_every_field_round_trips_under_the_name_it_is_reported_as
+    ALL_FIELDS.each do |field|
+      fields = @dict.create(fields: [field]).fields
+
+      assert_includes fields, field
+      assert_equal fields, @dict.create(fields: fields).fields, "fields: #{fields.inspect}"
+    end
+  end
+
+  def test_fields_accept_strings_symbols_sets_and_either_case
+    expected = %i[surface reading_form synonym_group_ids]
+
+    [%i[surface reading_form synonym_group_ids], %w[surface reading_form synonym_group_ids],
+     %w[SURFACE Reading_Form SYNONYM_GROUP_IDS], Set[:surface, :reading_form, :synonym_group_ids]].each do |fields|
+      assert_equal expected, @dict.create(fields: fields).fields, "fields: #{fields.inspect}"
+    end
+  end
+
+  def test_fields_accept_sudachipy_and_older_kabosu_names
+    { pos: :pos_id, part_of_speech: :pos_id, headword: :surface, reading: :reading_form,
+      normalized: :normalized_form, dictionary: :dictionary_form, dictionary_form_word_id: :dictionary_form,
+      index_form_length: :head_word_length, synonym_group_id: :synonym_group_ids }.each do |given, reported|
+      assert_includes @dict.create(fields: [given]).fields, reported, "fields: [#{given.inspect}]"
+    end
+  end
+
+  # The forms are stored relative to the headword and the splits need the
+  # index form length, so sudachi.rs loads those along with them.
+  def test_fields_report_what_is_actually_loaded
+    assert_equal %i[surface normalized_form], @dict.create(fields: [:normalized_form]).fields
+    assert_equal %i[head_word_length split_b], @dict.create(fields: [:split_b]).fields
+    assert_equal %i[surface head_word_length split_a], @dict.create(mode: :a, fields: [:surface]).fields
+  end
+
+  def test_unloaded_fields_read_as_empty
+    m = @dict.create(fields: %i[surface pos]).tokenize("東京都").first
+
+    assert_equal %w[東京都 名詞], [m.surface, m.part_of_speech.first]
+    assert_equal ["", "", []], [m.reading_form, m.normalized_form, m.synonym_group_ids]
+    assert_equal ["東京都"], m.split(mode: :a).surfaces
+  end
+
+  def test_unknown_fields_name_every_valid_one
+    error = assert_raises(ArgumentError) { @dict.create(fields: %i[surface nope]) }
+
+    assert_match(/unknown field :nope; expected one of: /, error.message)
+    ALL_FIELDS.each { assert_includes error.message, _1.to_s }
+  end
+
+  def test_fields_must_be_a_collection_of_names
+    assert_raises(ArgumentError) { @dict.create(fields: "surface") }
+    assert_raises(ArgumentError) { @dict.create(fields: [1]) }
+    assert_raises(ArgumentError) { @dict.create(fields: [nil]) }
   end
 
   def test_create_rejects_unknown_keywords
