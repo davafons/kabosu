@@ -12,7 +12,7 @@ use sudachi::dic::DictionaryAccess;
 use sudachi::text_normalizer::TextNormalizer;
 
 use crate::dictionary::PosTable;
-use crate::errors::sudachi_error;
+use crate::errors::{dictionary_error, tokenization_error};
 use crate::parsing::parse_mode;
 
 #[derive(Clone)]
@@ -159,7 +159,9 @@ impl PrefixMap {
         let mut normalized_lens = Vec::with_capacity(byte_boundaries.len());
         normalized_lens.push(0);
         for &end in &byte_boundaries[1..] {
-            let normalized = normalizer.normalize(&text[..end]).map_err(sudachi_error)?;
+            let normalized = normalizer
+                .normalize(&text[..end])
+                .map_err(crate::errors::kabosu_error)?;
             normalized_lens.push(normalized.len());
         }
 
@@ -289,8 +291,12 @@ impl RbMorpheme {
         }));
         let info = match info_result {
             Ok(Ok(info)) => info,
-            Ok(Err(e)) => return Err(sudachi_error(e)),
-            Err(_) => return Err(sudachi_error("panic while reading word info for split")),
+            Ok(Err(e)) => return Err(tokenization_error(e)),
+            Err(_) => {
+                return Err(tokenization_error(
+                    "panic while reading word info for split",
+                ))
+            }
         };
         let ids = match mode {
             Mode::A => info.a_unit_split(),
@@ -343,9 +349,9 @@ impl RbMorpheme {
             }));
             let info = match info_result {
                 Ok(Ok(info)) => info,
-                Ok(Err(e)) => return Err(sudachi_error(e)),
+                Ok(Err(e)) => return Err(tokenization_error(e)),
                 Err(_) => {
-                    return Err(sudachi_error(
+                    return Err(tokenization_error(
                         "panic while reading child word info for split",
                     ))
                 }
@@ -523,7 +529,7 @@ impl RbMorpheme {
         let lexicon = rb_self.dict.lexicon();
         let info = lexicon
             .get_word_info_subset(wid, form)
-            .map_err(sudachi_error)?;
+            .map_err(dictionary_error)?;
         let data = info.borrow_data();
         let form_wid = if form == InfoSubset::DICTIONARY_FORM {
             data.dictionary_form_word_id()
@@ -540,7 +546,7 @@ impl RbMorpheme {
         }
 
         let single = SingleMorpheme::from_word_id(&*rb_self.dict, form_wid, InfoSubset::all())
-            .map_err(sudachi_error)?;
+            .map_err(dictionary_error)?;
         let morpheme = rb_morpheme_from_data(
             data_from_single(&single),
             rb_self.dict.clone(),

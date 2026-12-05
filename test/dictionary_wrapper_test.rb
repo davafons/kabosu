@@ -66,32 +66,4 @@ class DictionaryWrapperTest < Minitest::Test
       end
     end
   end
-
-  def test_dictionary_new_wraps_config_errors
-    with_stubbed_dictionary_singleton do
-      singleton = class << Kabosu::Dictionary
-                    self
-                  end
-      singleton.send(:remove_method, :_new)
-      singleton.send(:define_method, :_new) do |_config, _system_dict, _user_dicts|
-        raise "failed to parse setting.json"
-      end
-
-      assert_raises(Kabosu::ConfigError) { Kabosu::Dictionary.new(config: "/tmp/sudachi.json") }
-    end
-  end
-
-  def test_dictionary_new_wraps_dictionary_errors
-    with_stubbed_dictionary_singleton do
-      singleton = class << Kabosu::Dictionary
-                    self
-                  end
-      singleton.send(:remove_method, :_new)
-      singleton.send(:define_method, :_new) do |_config, _system_dict, _user_dicts|
-        raise "dictionary not found"
-      end
-
-      assert_raises(Kabosu::DictionaryError) { Kabosu::Dictionary.new(system_dict: "/tmp/system.dic") }
-    end
-  end
 end

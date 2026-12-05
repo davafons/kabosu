@@ -1,17 +1,17 @@
 use magnus::{gc, DataTypeFunctions, Error, RArray, Ruby, TypedData};
 use std::cell::Cell;
-use std::ffi::c_void;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use sudachi::analysis::stateful_tokenizer::StatefulTokenizer;
 use sudachi::analysis::Mode;
 use sudachi::dic::dictionary::JapaneseDictionary;
 use sudachi::dic::subset::InfoSubset;
+use sudachi::error::SudachiResult;
 use sudachi::prelude::MorphemeList;
 
 use crate::dictionary::PosTable;
-use crate::errors::sudachi_error;
+use crate::errors::{panic_message, tokenization_error};
 use crate::morpheme::{build_morpheme_data, MorphemeData};
-use crate::nogvl::{report_native_memory, run_without_gvl};
+use crate::nogvl::{report_native_memory, without_gvl};
 use crate::parsing::subset_to_array;
 use crate::token_batch::RbTokenBatch;
 
@@ -78,62 +78,20 @@ struct AnalyzeOutput {
     internal_cost: i32,
 }
 
-struct AnalyzeJob<'a> {
-    analyzer: &'a mut Analyzer,
-    dict: &'a Arc<JapaneseDictionary>,
-    subset: InfoSubset,
-    debug: bool,
-    text: String,
-    out: Option<Result<AnalyzeOutput, String>>,
-}
-
-impl AnalyzeJob<'_> {
-    fn run(&mut self) -> Result<AnalyzeOutput, String> {
-        analyze_text(
-            self.analyzer,
-            self.dict,
-            self.subset,
-            self.debug,
-            &self.text,
-        )
-    }
-}
-
-unsafe extern "C" fn analyze_without_gvl(ptr: *mut c_void) -> *mut c_void {
-    let job = unsafe { &mut *(ptr as *mut AnalyzeJob<'_>) };
-    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job.run()));
-    job.out = Some(match outcome {
-        Ok(result) => result,
-        Err(panic_payload) => {
-            let msg = if let Some(s) = panic_payload.downcast_ref::<&str>() {
-                format!("panic during tokenization: {s}")
-            } else if let Some(s) = panic_payload.downcast_ref::<String>() {
-                format!("panic during tokenization: {s}")
-            } else {
-                "panic during tokenization".to_string()
-            };
-            Err(msg)
-        }
-    });
-    std::ptr::null_mut()
-}
-
 fn analyze_text(
     tokenizer: &mut Analyzer,
     dict: &Arc<JapaneseDictionary>,
     subset: InfoSubset,
     debug: bool,
     text: &str,
-) -> Result<AnalyzeOutput, String> {
+) -> SudachiResult<AnalyzeOutput> {
     tokenizer.set_debug(debug);
     tokenizer.set_subset(subset);
     tokenizer.reset().push_str(text);
-    tokenizer.do_tokenize().map_err(|e| e.to_string())?;
+    tokenizer.do_tokenize()?;
 
     let mut mlist = MorphemeList::empty(dict.clone());
-    mlist
-        .collect_results(tokenizer)
-        .map_err(|e| e.to_string())?;
+    mlist.collect_results(tokenizer)?;
 
     let mut morphemes = Vec::with_capacity(mlist.len());
     for i in 0..mlist.len() {
@@ -192,35 +150,25 @@ impl RbTokenizer {
 
     fn analyze(&self, text: String) -> Result<AnalyzeOutput, Error> {
         let mut analyzer = self.pool.check_out();
-        let mut job = AnalyzeJob {
-            analyzer: &mut analyzer,
-            dict: &self.pool.dict,
-            subset: self.subset,
-            debug: self.debug,
-            text,
-            out: None,
-        };
+        let (dict, subset, debug) = (&self.pool.dict, self.subset, self.debug);
+        let outcome = without_gvl(|| analyze_text(&mut analyzer, dict, subset, debug, &text));
 
-        run_without_gvl(&mut job, analyze_without_gvl);
-
-        let out = job
-            .out
-            .take()
-            .unwrap_or_else(|| Err("tokenization job did not produce a result".to_string()));
-        // An analyzer that panicked mid-analysis is in an unknown state: drop it
-        // rather than hand it to the next call.
-        if matches!(&out, Err(msg) if msg.starts_with("panic during tokenization")) {
-            self.pool.discard(analyzer);
-        } else {
-            self.pool.check_in(analyzer);
-        }
-
-        match out {
-            Ok(output) => {
+        match outcome {
+            Ok(result) => {
+                self.pool.check_in(analyzer);
+                let output = result.map_err(tokenization_error)?;
                 self.last_internal_cost.set(output.internal_cost);
                 Ok(output)
             }
-            Err(msg) => Err(sudachi_error(msg)),
+            // An analyzer that panicked mid-analysis is in an unknown state:
+            // drop it rather than hand it to the next call.
+            Err(panic) => {
+                self.pool.discard(analyzer);
+                Err(tokenization_error(format_args!(
+                    "panic during tokenization: {}",
+                    panic_message(&*panic)
+                )))
+            }
         }
     }
 

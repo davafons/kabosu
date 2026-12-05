@@ -1,18 +1,61 @@
 use std::ffi::c_void;
-
-type RbNoGvlFn = unsafe extern "C" fn(*mut c_void) -> *mut c_void;
-type RbUnblockFn = unsafe extern "C" fn(*mut c_void);
+use std::panic::{catch_unwind, AssertUnwindSafe};
 
 unsafe extern "C" {
     fn rb_thread_call_without_gvl(
-        func: Option<RbNoGvlFn>,
+        func: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
         data1: *mut c_void,
-        ubf: Option<RbUnblockFn>,
+        ubf: Option<unsafe extern "C" fn(*mut c_void)>,
         data2: *mut c_void,
     ) -> *mut c_void;
     fn rb_gc_adjust_memory_usage(diff: isize);
     fn ruby_xmalloc(size: usize) -> *mut c_void;
     fn ruby_xfree(ptr: *mut c_void);
+}
+
+struct Call<F, R> {
+    func: Option<F>,
+    result: Option<std::thread::Result<R>>,
+}
+
+unsafe extern "C" fn trampoline<F: FnOnce() -> R, R>(data: *mut c_void) -> *mut c_void {
+    // SAFETY: `data` is the `Call` that `without_gvl` keeps alive on its stack
+    // for the duration of this call.
+    let call = unsafe { &mut *data.cast::<Call<F, R>>() };
+    if let Some(func) = call.func.take() {
+        // A panic must not unwind into Ruby's C frames.
+        call.result = Some(catch_unwind(AssertUnwindSafe(func)));
+    }
+    std::ptr::null_mut()
+}
+
+/// Runs `func` with the GVL released, so other Ruby threads run meanwhile.
+/// A panic inside `func` is caught and returned as `Err`.
+///
+/// `func` must not touch Ruby: no Ruby objects, no Ruby API. The `Send` bound
+/// enforces the first half, since magnus values are not `Send` and so cannot
+/// be captured. There is no unblock function: `func` is expected to be short
+/// and is not interrupted by `Thread#kill` or signals.
+pub(crate) fn without_gvl<F, R>(func: F) -> std::thread::Result<R>
+where
+    F: FnOnce() -> R + Send,
+{
+    let mut call = Call {
+        func: Some(func),
+        result: None,
+    };
+    // SAFETY: `call` outlives the call, and `trampoline` is instantiated for
+    // exactly its type.
+    unsafe {
+        rb_thread_call_without_gvl(
+            Some(trampoline::<F, R>),
+            (&raw mut call).cast::<c_void>(),
+            None,
+            std::ptr::null_mut(),
+        );
+    }
+    call.result
+        .expect("rb_thread_call_without_gvl returned without running the function")
 }
 
 /// Tells Ruby's GC about native memory it cannot see, so that churning through
@@ -31,19 +74,5 @@ pub(crate) fn report_native_memory(bytes: isize) {
         if bytes > 0 {
             ruby_xfree(ruby_xmalloc(1));
         }
-    }
-}
-
-pub(crate) fn run_without_gvl<T>(task: &mut T, func: RbNoGvlFn) {
-    // SAFETY:
-    // - `task` remains alive during this call.
-    // - `func` only works with Rust data and does not call Ruby APIs.
-    unsafe {
-        rb_thread_call_without_gvl(
-            Some(func),
-            (task as *mut T).cast::<c_void>(),
-            None,
-            std::ptr::null_mut(),
-        );
     }
 }

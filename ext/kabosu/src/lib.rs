@@ -25,6 +25,7 @@ use tokenizer::RbTokenizer;
 #[magnus::init]
 fn init(ruby: &Ruby) -> Result<(), Error> {
     let module = ruby.define_module("Kabosu")?;
+    errors::define_classes(ruby, module)?;
 
     // Internal sentence splitter APIs. Ruby wraps these with keywords.
     module.define_module_function("_split_sentences", function!(split_sentences, 3))?;

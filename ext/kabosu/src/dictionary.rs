@@ -6,7 +6,9 @@ use sudachi::config::{Config, ConfigBuilder};
 use sudachi::dic::dictionary::JapaneseDictionary;
 use sudachi::text_normalizer::TextNormalizer;
 
-use crate::errors::sudachi_error;
+use crate::errors::{
+    arg_error, config_error, dictionary_error, dictionary_load_error, kabosu_error, lookup_error,
+};
 use crate::morpheme::{
     data_from_single, dictionary_id_of, rb_morpheme_from_data, MorphemeData, PrefixMap,
 };
@@ -18,8 +20,13 @@ fn build_dictionary_config(
     system_dict_path: Option<String>,
     user_dicts: Vec<String>,
 ) -> Result<Config, Error> {
-    let mut builder = ConfigBuilder::from_opt_file(config_path.as_deref().map(Path::new))
-        .map_err(sudachi_error)?;
+    let mut builder =
+        ConfigBuilder::from_opt_file(config_path.as_deref().map(Path::new)).map_err(|e| {
+            config_error(format_args!(
+                "{}: {e}",
+                config_path.as_deref().unwrap_or("default config")
+            ))
+        })?;
 
     if let Some(system_dict_path) = system_dict_path {
         builder = builder.system_dict(system_dict_path);
@@ -88,8 +95,10 @@ impl RbDictionary {
         user_dicts_value: Option<Value>,
     ) -> Result<Self, Error> {
         let user_dicts = parse_user_dicts(user_dicts_value)?;
+        let dict_from_config = system_dict_path.is_none();
         let cfg = build_dictionary_config(config_path, system_dict_path, user_dicts)?;
-        let dict = JapaneseDictionary::from_cfg(&cfg).map_err(sudachi_error)?;
+        let dict = JapaneseDictionary::from_cfg(&cfg)
+            .map_err(|e| dictionary_load_error(&e, dict_from_config))?;
 
         Ok(Self {
             pos_table: PosTable::build(ruby, &dict)?,
@@ -107,13 +116,11 @@ impl RbDictionary {
 
         let normalized = TextNormalizer::from_shared_dictionary(self.inner.clone())
             .normalize(&text)
-            .map_err(sudachi_error)?;
+            .map_err(lookup_error)?;
         let prefixes = PrefixMap::new(&self.inner, &text)?;
 
         for entry in lexicon.lookup(normalized.as_bytes(), 0) {
-            let info = lexicon
-                .get_word_info(entry.word_id)
-                .map_err(sudachi_error)?;
+            let info = lexicon.get_word_info(entry.word_id).map_err(lookup_error)?;
             let end_c = prefixes.char_end(0, entry.end);
             let end = prefixes.byte_boundaries[end_c];
 
@@ -150,7 +157,7 @@ impl RbDictionary {
     /// user dictionary) as a standalone morpheme.
     pub(crate) fn each_entry(ruby: &Ruby, rb_self: &Self) -> Result<Value, Error> {
         for entry in rb_self.inner.entries() {
-            let single = entry.map_err(sudachi_error)?;
+            let single = entry.map_err(dictionary_error)?;
             let morpheme = rb_morpheme_from_data(
                 data_from_single(&single),
                 rb_self.inner.clone(),
@@ -170,7 +177,7 @@ impl RbDictionary {
         let found = self
             .inner
             .lookup_all_entries(&surface)
-            .map_err(sudachi_error)?;
+            .map_err(lookup_error)?;
         let ary = ruby.ary_new_capa(found.len());
         for single in &found {
             ary.push(rb_morpheme_from_data(
@@ -185,22 +192,23 @@ impl RbDictionary {
 
     pub(crate) fn oov_morpheme(
         &self,
-        pos_id: u16,
+        pos_id: i64,
         surface: String,
         reading: Option<String>,
         normalized_form: Option<String>,
         dictionary_form: Option<String>,
     ) -> Result<crate::morpheme::RbMorpheme, Error> {
+        let invalid_pos = || arg_error(format_args!("invalid part-of-speech id {pos_id}"));
         let single = self
             .inner
             .oov_morpheme_with_forms(
-                pos_id,
+                u16::try_from(pos_id).map_err(|_| invalid_pos())?,
                 &surface,
                 reading.as_deref().unwrap_or(&surface),
                 normalized_form.as_deref().unwrap_or(&surface),
                 dictionary_form.as_deref().unwrap_or(&surface),
             )
-            .map_err(sudachi_error)?;
+            .map_err(|_| invalid_pos())?;
         Ok(rb_morpheme_from_data(
             data_from_single(&single),
             self.inner.clone(),
@@ -214,7 +222,7 @@ impl RbDictionary {
     pub(crate) fn normalize(&self, text: String) -> Result<String, Error> {
         TextNormalizer::from_shared_dictionary(self.inner.clone())
             .normalize(&text)
-            .map_err(sudachi_error)
+            .map_err(kabosu_error)
     }
 
     pub(crate) fn create(

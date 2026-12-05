@@ -17,12 +17,15 @@ require_relative "kabosu/morpheme_list"
 require_relative "kabosu/railtie" if defined?(Rails::Railtie)
 
 module Kabosu
-  class Error < StandardError; end
-  class ConfigError < Error; end
-  class DictionaryError < Error; end
-  class LookupError < Error; end
-  class TokenizationError < Error; end
-  class SentenceSplitError < Error; end
+  # The error classes are defined by the native extension, which raises them
+  # directly (ext/kabosu/src/errors.rs). Listed here for reference:
+  #
+  #   Kabosu::Error < StandardError   anything else that goes wrong natively
+  #   Kabosu::ConfigError             a config file is missing, unreadable or invalid
+  #   Kabosu::DictionaryError         a dictionary cannot be loaded, read or built
+  #   Kabosu::LookupError             Dictionary#lookup / #lookup_all_entries failed
+  #   Kabosu::TokenizationError       Tokenizer#tokenize / Morpheme#split failed
+  #   Kabosu::SentenceSplitError      Kabosu.split_sentences failed
 
   class SentenceRange
     attr_reader :start, :end, :text
@@ -85,8 +88,6 @@ module Kabosu
         config ||= DEFAULT_CONFIG_PATH
 
         _new(config, system_dict, user_dicts)
-      rescue RuntimeError => e
-        raise map_dictionary_init_error(e, config: config, system_dict: system_dict)
       end
 
       def install(edition = "core", version: nil)
@@ -102,23 +103,6 @@ module Kabosu
       end
 
       private
-
-      def map_dictionary_init_error(error, config:, system_dict:)
-        message = error.message
-        if message.include?("V0 version")
-          return DictionaryError.new(
-            "#{message}: a system or user dictionary is in the pre-V1 format, which sudachi.rs 0.7+ cannot read. " \
-            "Install SudachiDict #{DictManager::MIN_VERSION} or later (rake kabosu:install) " \
-            "and rebuild user dictionaries against it."
-          )
-        end
-
-        if (config && system_dict.nil?) || message.match?(/config|setting\.json|json/i)
-          ConfigError.new(message)
-        else
-          DictionaryError.new(message)
-        end
-      end
 
       def dict_manager
         @dict_manager ||= DictManager.new
@@ -153,8 +137,6 @@ module Kabosu
       raise ArgumentError, "text must be a String" unless text.is_a?(String)
 
       MorphemeList.new(_lookup(text))
-    rescue RuntimeError => e
-      raise LookupError.new(e.message), cause: e
     end
 
     # Every public dictionary entry as a standalone Morpheme (offsets cover its
@@ -175,8 +157,6 @@ module Kabosu
       raise ArgumentError, "surface must be a String" unless surface.is_a?(String)
 
       MorphemeList.new(_lookup_all_entries(surface))
-    rescue RuntimeError => e
-      raise LookupError.new(e.message), cause: e
     end
 
     # Builds an out-of-vocabulary Morpheme by hand. The forms default to the
@@ -188,8 +168,6 @@ module Kabosu
       raise ArgumentError, "surface must be a String" unless surface.is_a?(String)
 
       _oov_morpheme(pos_id, surface, reading, normalized_form, dictionary_form)
-    rescue RangeError, RuntimeError => e
-      raise ArgumentError, "invalid part-of-speech id #{pos_id}: #{e.message}"
     end
   end
 
@@ -204,8 +182,6 @@ module Kabosu
       batch = _tokenize(text)
       cost = batch.respond_to?(:internal_cost) ? batch.internal_cost : nil
       MorphemeList.new(batch, internal_cost: cost)
-    rescue RuntimeError => e
-      raise TokenizationError.new(e.message), cause: e
     end
   end
 
@@ -217,8 +193,6 @@ module Kabosu
 
       mode_str = Kabosu.__send__(:normalize_mode, mode)
       MorphemeList.new(_split(mode_str, nil, add_single))
-    rescue RuntimeError => e
-      raise TokenizationError.new(e.message), cause: e
     end
   end
 
@@ -235,8 +209,6 @@ module Kabosu
 
     _build_user_dict(inputs, system_dict, output, description)
     output
-  rescue RuntimeError => e
-    raise DictionaryError.new(e.message), cause: e
   end
 
   def self.split_sentences(text, limit: nil, with_checker: false, ranges: false, dictionary: nil)
@@ -257,8 +229,6 @@ module Kabosu
     else
       _split_sentences(text, limit, dict_path)
     end
-  rescue RuntimeError => e
-    raise SentenceSplitError.new(e.message), cause: e
   end
 
   # ── Convenience tokenization ──
@@ -276,7 +246,5 @@ module Kabosu
     batch = tokenizer.__send__(:_tokenize, text)
     cost = batch.respond_to?(:internal_cost) ? batch.internal_cost : nil
     MorphemeList.new(batch, internal_cost: cost)
-  rescue RuntimeError => e
-    raise TokenizationError.new(e.message), cause: e
   end
 end

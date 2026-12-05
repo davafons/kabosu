@@ -11,29 +11,6 @@ class TokenizerTest < Minitest::Test
     @tok_a = @dict.create(mode: :a)
   end
 
-  def with_stubbed_singleton_method(receiver, method_name, replacement)
-    singleton = class << receiver
-                  self
-                end
-    original = receiver.method(method_name)
-    begin
-      singleton.send(:remove_method, method_name)
-    rescue NameError
-      nil
-    end
-    singleton.define_method(method_name, &replacement)
-    begin
-      yield
-    ensure
-      begin
-        singleton.send(:remove_method, method_name)
-      rescue NameError
-        nil
-      end
-      singleton.define_method(method_name, original)
-    end
-  end
-
   # ── Creation ──
 
   def test_create_returns_tokenizer
@@ -61,14 +38,6 @@ class TokenizerTest < Minitest::Test
 
   def test_tokenize_rejects_non_string_input
     assert_raises(ArgumentError) { @tok_c.tokenize(123) }
-  end
-
-  def test_tokenize_wraps_runtime_errors
-    replacement = ->(_text) { raise "native tokenize failure" }
-    with_stubbed_singleton_method(@tok_c, :_tokenize, replacement) do
-      error = assert_raises(Kabosu::TokenizationError) { @tok_c.tokenize("東京") }
-      assert_match(/native tokenize failure/, error.message)
-    end
   end
 
   # ── Surface faithfully reconstructs input ──
@@ -250,13 +219,5 @@ class TokenizerTest < Minitest::Test
     assert_raises(ArgumentError) { Kabosu.split_sentences("東京", with_checker: "yes") }
     assert_raises(ArgumentError) { Kabosu.split_sentences("東京", ranges: "yes") }
     assert_raises(ArgumentError) { Kabosu.split_sentences("東京", dictionary: 123) }
-  end
-
-  def test_split_sentences_wraps_runtime_errors
-    replacement = ->(_text, _limit, _dict_path) { raise "native split failure" }
-    with_stubbed_singleton_method(Kabosu, :_split_sentences, replacement) do
-      error = assert_raises(Kabosu::SentenceSplitError) { Kabosu.split_sentences("東京。") }
-      assert_match(/native split failure/, error.message)
-    end
   end
 end
