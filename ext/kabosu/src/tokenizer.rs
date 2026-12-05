@@ -1,9 +1,7 @@
 use magnus::{Error, RArray, Ruby};
-use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::cell::Cell;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use sudachi::analysis::stateful_tokenizer::StatefulTokenizer;
 use sudachi::analysis::Mode;
 use sudachi::dic::dictionary::JapaneseDictionary;
@@ -12,32 +10,67 @@ use sudachi::prelude::MorphemeList;
 
 use crate::errors::sudachi_error;
 use crate::morpheme::{build_morpheme_data, MorphemeData};
-use crate::nogvl::run_without_gvl;
+use crate::nogvl::{report_native_memory, run_without_gvl};
 use crate::parsing::subset_to_array;
 use crate::token_batch::RbTokenBatch;
 
-struct ThreadTokenizerPool {
-    id: usize,
+type Analyzer = StatefulTokenizer<Arc<JapaneseDictionary>>;
+
+/// Idle analyzers owned by one `Kabosu::Tokenizer`. A call checks one out,
+/// analyzes with the GVL released and checks it back in, so threads sharing a
+/// tokenizer run in parallel and the pool never holds more analyzers than the
+/// peak number of concurrent calls. Everything is freed with the tokenizer.
+///
+/// The lock is only ever taken while holding the GVL. That keeps it
+/// uncontended and means no thread can be inside it across a `fork`.
+struct AnalyzerPool {
     dict: Arc<JapaneseDictionary>,
     mode: Mode,
+    idle: Mutex<Vec<Analyzer>>,
 }
 
-impl ThreadTokenizerPool {
+impl AnalyzerPool {
     fn new(dict: Arc<JapaneseDictionary>, mode: Mode) -> Self {
         Self {
-            id: NEXT_POOL_ID.fetch_add(1, Ordering::Relaxed),
             dict,
             mode,
+            idle: Mutex::new(Vec::new()),
         }
+    }
+
+    fn idle(&self) -> MutexGuard<'_, Vec<Analyzer>> {
+        self.idle.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn check_out(&self) -> Analyzer {
+        let pooled = self.idle().pop();
+        pooled.unwrap_or_else(|| {
+            report_native_memory(ANALYZER_BYTES);
+            StatefulTokenizer::new(self.dict.clone(), self.mode)
+        })
+    }
+
+    fn check_in(&self, analyzer: Analyzer) {
+        self.idle().push(analyzer);
+    }
+
+    /// Drops an analyzer that must not be reused.
+    fn discard(&self, analyzer: Analyzer) {
+        drop(analyzer);
+        report_native_memory(-ANALYZER_BYTES);
     }
 }
 
-static NEXT_POOL_ID: AtomicUsize = AtomicUsize::new(1);
-
-thread_local! {
-    static TOKENIZER_CACHE: RefCell<HashMap<usize, StatefulTokenizer<Arc<JapaneseDictionary>>>> =
-        RefCell::new(HashMap::new());
+impl Drop for AnalyzerPool {
+    fn drop(&mut self) {
+        report_native_memory(-ANALYZER_BYTES * self.idle().len() as isize);
+    }
 }
+
+/// What one analyzer is reported to the GC as. Its lattice and buffers grow
+/// with the longest input it has seen and are private to sudachi.rs, so this
+/// is the measured footprint after a few ordinary sentences, not an exact size.
+const ANALYZER_BYTES: isize = 64 * 1024;
 
 struct AnalyzeOutput {
     morphemes: Vec<MorphemeData>,
@@ -45,7 +78,8 @@ struct AnalyzeOutput {
 }
 
 struct AnalyzeJob<'a> {
-    pool: &'a ThreadTokenizerPool,
+    analyzer: &'a mut Analyzer,
+    dict: &'a Arc<JapaneseDictionary>,
     subset: InfoSubset,
     debug: bool,
     text: String,
@@ -53,8 +87,14 @@ struct AnalyzeJob<'a> {
 }
 
 impl AnalyzeJob<'_> {
-    fn run(&self) -> Result<AnalyzeOutput, String> {
-        analyze_text(self.pool, self.subset, self.debug, &self.text)
+    fn run(&mut self) -> Result<AnalyzeOutput, String> {
+        analyze_text(
+            self.analyzer,
+            self.dict,
+            self.subset,
+            self.debug,
+            &self.text,
+        )
     }
 }
 
@@ -78,36 +118,30 @@ unsafe extern "C" fn analyze_without_gvl(ptr: *mut c_void) -> *mut c_void {
 }
 
 fn analyze_text(
-    pool: &ThreadTokenizerPool,
+    tokenizer: &mut Analyzer,
+    dict: &Arc<JapaneseDictionary>,
     subset: InfoSubset,
     debug: bool,
     text: &str,
 ) -> Result<AnalyzeOutput, String> {
-    TOKENIZER_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        let tokenizer = cache
-            .entry(pool.id)
-            .or_insert_with(|| StatefulTokenizer::new(pool.dict.clone(), pool.mode));
+    tokenizer.set_debug(debug);
+    tokenizer.set_subset(subset);
+    tokenizer.reset().push_str(text);
+    tokenizer.do_tokenize().map_err(|e| e.to_string())?;
 
-        tokenizer.set_debug(debug);
-        tokenizer.set_subset(subset);
-        tokenizer.reset().push_str(text);
-        tokenizer.do_tokenize().map_err(|e| e.to_string())?;
+    let mut mlist = MorphemeList::empty(dict.clone());
+    mlist
+        .collect_results(tokenizer)
+        .map_err(|e| e.to_string())?;
 
-        let mut mlist = MorphemeList::empty(pool.dict.clone());
-        mlist
-            .collect_results(tokenizer)
-            .map_err(|e| e.to_string())?;
+    let mut morphemes = Vec::with_capacity(mlist.len());
+    for i in 0..mlist.len() {
+        morphemes.push(build_morpheme_data(&mlist.get(i)));
+    }
 
-        let mut morphemes = Vec::with_capacity(mlist.len());
-        for i in 0..mlist.len() {
-            morphemes.push(build_morpheme_data(&mlist.get(i)));
-        }
-
-        Ok(AnalyzeOutput {
-            morphemes,
-            internal_cost: mlist.get_internal_cost(),
-        })
+    Ok(AnalyzeOutput {
+        morphemes,
+        internal_cost: mlist.get_internal_cost(),
     })
 }
 
@@ -115,12 +149,12 @@ fn assert_send_sync<T: Send + Sync>() {}
 
 fn assert_thread_safety() {
     assert_send_sync::<Arc<JapaneseDictionary>>();
-    assert_send_sync::<ThreadTokenizerPool>();
+    assert_send_sync::<AnalyzerPool>();
 }
 
 #[magnus::wrap(class = "Kabosu::Tokenizer")]
 pub(crate) struct RbTokenizer {
-    pool: ThreadTokenizerPool,
+    pool: AnalyzerPool,
     mode: Mode,
     debug: bool,
     subset: InfoSubset,
@@ -137,7 +171,7 @@ impl RbTokenizer {
         assert_thread_safety();
 
         Self {
-            pool: ThreadTokenizerPool::new(dict, mode),
+            pool: AnalyzerPool::new(dict, mode),
             mode,
             debug,
             subset,
@@ -146,8 +180,10 @@ impl RbTokenizer {
     }
 
     fn analyze(&self, text: String) -> Result<AnalyzeOutput, Error> {
+        let mut analyzer = self.pool.check_out();
         let mut job = AnalyzeJob {
-            pool: &self.pool,
+            analyzer: &mut analyzer,
+            dict: &self.pool.dict,
             subset: self.subset,
             debug: self.debug,
             text,
@@ -156,11 +192,19 @@ impl RbTokenizer {
 
         run_without_gvl(&mut job, analyze_without_gvl);
 
-        match job
+        let out = job
             .out
             .take()
-            .unwrap_or_else(|| Err("tokenization job did not produce a result".to_string()))
-        {
+            .unwrap_or_else(|| Err("tokenization job did not produce a result".to_string()));
+        // An analyzer that panicked mid-analysis is in an unknown state: drop it
+        // rather than hand it to the next call.
+        if matches!(&out, Err(msg) if msg.starts_with("panic during tokenization")) {
+            self.pool.discard(analyzer);
+        } else {
+            self.pool.check_in(analyzer);
+        }
+
+        match out {
             Ok(output) => {
                 self.last_internal_cost.set(output.internal_cost);
                 Ok(output)
