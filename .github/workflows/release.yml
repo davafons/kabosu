@@ -6,8 +6,13 @@ on:
       - "v*"
 
 jobs:
+  # Nothing is built, let alone published, from a tag whose tests fail.
+  tests:
+    uses: ./.github/workflows/ci.yml
+
   cross-gems:
     name: Cross-build (${{ matrix.platform }})
+    needs: tests
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -41,8 +46,54 @@ jobs:
           path: pkg/*-${{ matrix.platform }}.gem
           if-no-files-found: error
 
-  release:
+  # Install each precompiled gem on a machine of its platform and call into
+  # the extension. A gem that cross-compiled but cannot be loaded (wrong
+  # layout, missing symbol, unsupported Ruby) stops the release here.
+  smoke-test:
+    name: Smoke test (${{ matrix.platform }})
     needs: cross-gems
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: x86_64-linux, os: ubuntu-latest }
+          - { platform: aarch64-linux, os: ubuntu-24.04-arm }
+          - { platform: arm64-darwin, os: macos-latest }
+          - { platform: x86_64-darwin, os: macos-13 }
+          - { platform: x86_64-linux-musl, os: ubuntu-latest, container: "ruby:3.4-alpine" }
+          # aarch64-linux-musl is not smoke-tested: JavaScript actions do not
+          # run in an Alpine container on arm64 runners.
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
+    steps:
+      - uses: ruby/setup-ruby@v1
+        if: ${{ !matrix.container }}
+        with:
+          ruby-version: "3.4"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-gem-${{ matrix.platform }}
+          path: pkg
+
+      - name: Install the gem
+        shell: sh
+        run: gem install pkg/*.gem
+
+      # Sentence splitting needs no dictionary, and goes through the native
+      # extension, the GVL release and the bundled resources.
+      - name: Load it and call into the extension
+        shell: sh
+        run: |
+          ruby -e '
+            require "kabosu"
+            sentences = Kabosu.split_sentences("東京都に住んでいる。大阪も好きだ。")
+            abort "unexpected result: #{sentences.inspect}" unless sentences.size == 2
+            puts "kabosu #{Kabosu::VERSION} on #{RUBY_PLATFORM}, Ruby #{RUBY_VERSION}: ok"
+          '
+
+  release:
+    needs: [cross-gems, smoke-test]
     runs-on: ubuntu-latest
     permissions:
       contents: write

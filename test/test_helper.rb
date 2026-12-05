@@ -18,6 +18,14 @@ module RequiresDictionary
       require "kabosu"
       skip "No V1 dictionary installed. Run: rake kabosu:install" if Kabosu::DictManager.new.readable.empty?
       super
+      # `rake test:gc_stress`: collect on every allocation while the test body
+      # runs, so an object the extension forgot to mark is freed under it.
+      GC.stress = true if ENV["GC_STRESS"]
+    end
+
+    def teardown
+      GC.stress = false
+      super
     end
   end
 

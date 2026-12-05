@@ -28,6 +28,23 @@ Rake::TestTask.new(:test) do |t|
   t.test_files = FileList["test/**/*_test.rb"]
 end
 
+namespace :test do
+  # A full collection on every allocation makes everything hundreds of times
+  # slower, so this runs only tests of the extension's object lifetimes
+  # (marking, caches, results outliving what made them): file => name filter.
+  GC_STRESS_TESTS = {
+    "test/morpheme_surface_cache_test.rb" => "//",
+    "test/morpheme_test.rb" => "/outlive|frozen|split_of|to_h|pattern/"
+  }.freeze
+
+  desc "Run the object-lifetime tests with GC.stress on (about a minute)"
+  task :gc_stress do
+    GC_STRESS_TESTS.each do |file, filter|
+      sh({ "GC_STRESS" => "true" }, FileUtils::RUBY, "-Ilib", "-Itest", file, "-n", filter)
+    end
+  end
+end
+
 load File.expand_path("lib/kabosu/tasks.rake", __dir__)
 load File.expand_path("lib/kabosu/release.rake", __dir__)
 

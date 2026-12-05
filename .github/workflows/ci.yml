@@ -8,21 +8,46 @@ on:
   push:
     branches: [ main ]
   pull_request:
+  # release.yml calls this workflow so that a tag is only published once the
+  # suite is green on it.
+  workflow_call:
 
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  test:
-    name: Test (Ruby ${{ matrix.ruby }})
+  lint:
+    name: Lint
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oxidize-rb/actions/setup-ruby-and-rust@v1
+        with:
+          ruby-version: "4.0"
+          bundler-cache: true
+          cargo-cache: true
+          rustup-toolchain: stable
+
+      - name: Install rustfmt and clippy
+        run: rustup component add rustfmt clippy
+
+      # RuboCop, rustfmt, Clippy (warnings are errors) and shellcheck.
+      - name: Lint
+        run: bin/lint
+
+  test:
+    name: Test (Ruby ${{ matrix.ruby }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         # The oldest the gemspec claims and the newest it ships for: the two ends
         # are where a magnus or rb-sys incompatibility actually shows up.
         ruby: [ "3.1", "4.0" ]
+        # Two of the precompiled gems are for macOS, so it is tested as well.
+        os: [ ubuntu-latest, macos-latest ]
     steps:
       - uses: actions/checkout@v4
 
@@ -64,6 +89,12 @@ jobs:
       # dictionary are not comparable.
       - name: Test
         run: bundle exec rake test
+
+      # Collects on every allocation, so an object the extension forgot to
+      # mark is freed under it. Slow: a chosen subset, on one configuration.
+      - name: Test under GC.stress
+        if: matrix.ruby == '4.0' && matrix.os == 'ubuntu-latest'
+        run: bundle exec rake test:gc_stress
 
       - name: Show the allocation numbers
         # Always, green runs included: a slow slide is visible in the log long
