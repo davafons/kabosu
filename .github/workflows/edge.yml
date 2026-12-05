@@ -6,7 +6,14 @@ on:
       - main
 
 jobs:
+  # No dev gem is published from a commit whose tests fail.
+  tests:
+    uses: ./.github/workflows/ci.yml
+    with:
+      skip_lint: true
+
   edge:
+    needs: tests
     runs-on: ubuntu-latest
     permissions:
       id-token: write

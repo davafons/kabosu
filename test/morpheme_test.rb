@@ -172,17 +172,26 @@ class MorphemeTest < Minitest::Test
 
   # ── Lookup ──
 
-  # Used to re-normalize every prefix of the query: 16,000 characters took
-  # over four seconds. It is one pass now.
+  # Used to re-normalize every prefix of the query, which made it quadratic:
+  # 16,000 characters took over four seconds. It is one pass now. Compared as
+  # a ratio of CPU times so that a slow or busy machine cannot fail it: eight
+  # times the text costs about 8 times as much when linear, 64 when quadratic.
   def test_lookup_is_linear_in_the_query
-    query = "東京都に住んでいる" * 1777 # just under the 49,149-byte limit
+    sentence = "東京都に住んでいる"
+    short = sentence * 222
+    long = sentence * 1776 # just under the 49,149-byte limit
+    cpu_time = lambda do |query|
+      Array.new(5) do
+        started = Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID)
+        @dict.lookup(query)
+        Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID) - started
+      end.min
+    end
 
-    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    found = @dict.lookup(query)
-    elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+    assert_equal @dict.lookup(sentence).map(&:surface), @dict.lookup(long).map(&:surface)
+    ratio = cpu_time.call(long) / cpu_time.call(short)
 
-    assert_equal @dict.lookup("東京都に住んでいる").map(&:surface), found.map(&:surface)
-    assert_operator elapsed, :<, 0.5, "lookup of #{query.size} characters took #{elapsed.round(2)}s"
+    assert_operator ratio, :<, 24, "8 times the query took #{ratio.round(1)} times the CPU time"
   end
 
   def test_lookup_maps_hits_back_onto_the_original_text

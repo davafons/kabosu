@@ -8,17 +8,28 @@ on:
   push:
     branches: [ main ]
   pull_request:
-  # release.yml calls this workflow so that a tag is only published once the
-  # suite is green on it.
+  # release.yml and edge.yml call this workflow so that nothing is published
+  # from a commit the suite is red on.
   workflow_call:
+    inputs:
+      # The linters are not pinned (RuboCop enables new cops, Clippy follows
+      # stable Rust), so a new toolchain can turn them red on unchanged code.
+      # That should show up in CI, not stop a release.
+      skip_lint:
+        type: boolean
+        default: false
 
+# `github.workflow` is the calling workflow's name when this one is called, so
+# a run made for Edge or Release does not cancel, or get cancelled by, the CI
+# run of the same commit.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   lint:
     name: Lint
+    if: ${{ !inputs.skip_lint }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -109,6 +120,7 @@ jobs:
     name: Test (Ruby 4.0, windows-latest, experimental)
     runs-on: windows-latest
     continue-on-error: true
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 

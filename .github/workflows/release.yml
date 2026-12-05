@@ -5,15 +5,32 @@ on:
     tags:
       - "v*"
 
+env:
+  # Run against each installed platform gem. Sentence splitting needs no
+  # dictionary and goes through the native extension with the GVL released;
+  # the resource files are the ones a dictionary is configured from.
+  SMOKE_TEST: |
+    require "kabosu"
+    sentences = Kabosu.split_sentences("東京都に住んでいる。大阪も好きだ。")
+    abort "unexpected result: #{sentences.inspect}" unless sentences.size == 2
+    resources = File.dirname(Kabosu::Dictionary::DEFAULT_CONFIG_PATH)
+    missing = %w[sudachi.json char.def unk.def rewrite.def].reject { File.file?(File.join(resources, _1)) }
+    abort "resources missing from the gem: #{missing.inspect}" unless missing.empty?
+    puts "kabosu #{Kabosu::VERSION} on #{RUBY_PLATFORM}, Ruby #{RUBY_VERSION}: ok"
+
 jobs:
   # Nothing is built, let alone published, from a tag whose tests fail.
   tests:
     uses: ./.github/workflows/ci.yml
+    with:
+      skip_lint: true
 
   cross-gems:
     name: Cross-build (${{ matrix.platform }})
     needs: tests
     runs-on: ubuntu-latest
+    # The Windows gem is experimental: see smoke-test-windows.
+    continue-on-error: ${{ matrix.platform == 'x64-mingw-ucrt' }}
     permissions:
       contents: read
     strategy:
@@ -60,9 +77,8 @@ jobs:
           - { platform: x86_64-linux, os: ubuntu-latest }
           - { platform: aarch64-linux, os: ubuntu-24.04-arm }
           - { platform: arm64-darwin, os: macos-latest }
-          - { platform: x86_64-darwin, os: macos-13 }
+          - { platform: x86_64-darwin, os: macos-15-intel }
           - { platform: x86_64-linux-musl, os: ubuntu-latest, container: "ruby:3.4-alpine" }
-          - { platform: x64-mingw-ucrt, os: windows-latest }
           # aarch64-linux-musl is not smoke-tested: JavaScript actions do not
           # run in an Alpine container on arm64 runners.
     runs-on: ${{ matrix.os }}
@@ -87,20 +103,43 @@ jobs:
         shell: bash
         run: gem install pkg/*.gem
 
-      # Sentence splitting needs no dictionary, and goes through the native
-      # extension, the GVL release and the bundled resources.
       - name: Load it and call into the extension
         shell: bash
+        run: ruby -e "$SMOKE_TEST"
+
+  # The Windows gem cross-compiles but has never been loaded anywhere. Until
+  # it has, a failure here (or in its cross-build) does not stop the release:
+  # the other platforms are published and the Windows gem is left out.
+  smoke-test-windows:
+    name: Smoke test (x64-mingw-ucrt, experimental)
+    needs: cross-gems
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 15
+    outputs:
+      passed: ${{ steps.smoke.outcome == 'success' }}
+    steps:
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-gem-x64-mingw-ucrt
+          path: pkg
+
+      - name: Install the gem, load it and call into the extension
+        id: smoke
+        shell: bash
         run: |
-          ruby -e '
-            require "kabosu"
-            sentences = Kabosu.split_sentences("東京都に住んでいる。大阪も好きだ。")
-            abort "unexpected result: #{sentences.inspect}" unless sentences.size == 2
-            puts "kabosu #{Kabosu::VERSION} on #{RUBY_PLATFORM}, Ruby #{RUBY_VERSION}: ok"
-          '
+          gem install pkg/*.gem
+          ruby -e "$SMOKE_TEST"
 
   release:
-    needs: [cross-gems, smoke-test]
+    needs: [cross-gems, smoke-test, smoke-test-windows]
+    # Runs whatever became of the experimental Windows job, but only when
+    # everything else passed.
+    if: ${{ !cancelled() && needs.cross-gems.result == 'success' && needs.smoke-test.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -118,6 +157,12 @@ jobs:
           pattern: cross-gem-*
           path: pkg
           merge-multiple: true
+
+      - name: Leave out the Windows gem unless its smoke test passed
+        if: ${{ needs.smoke-test-windows.outputs.passed != 'true' }}
+        run: |
+          echo "::warning::x64-mingw-ucrt did not pass its smoke test: not publishing it"
+          rm -f pkg/*-x64-mingw-ucrt.gem
 
       - name: Build source gem
         run: |
