@@ -1,3 +1,24 @@
+//! Ruby bindings for sudachi.rs.
+//!
+//! # Threads
+//!
+//! Everything here runs while holding the GVL, except the closures handed to
+//! `nogvl::without_gvl`: the analysis in `Tokenizer#tokenize`, the lexicon scan
+//! in `Dictionary#lookup_all_entries` and sentence splitting. Those closures
+//! see only Rust data that is either exclusively theirs (an analyzer checked
+//! out of its pool, an owned `String`) or immutable and `Sync` (the
+//! dictionary), and never a Ruby object: `without_gvl` requires `Send`, which
+//! magnus values are not.
+//!
+//! Two types are `!Sync` on purpose and rely on the GVL instead:
+//! `RbMorphemeList` (sudachi.rs shares its input buffer through an `Rc`) and
+//! `RbMorpheme` (its String caches are `OnceCell`s). Both are only reachable
+//! through Ruby objects, so only one thread touches them at a time.
+//!
+//! The extension is deliberately NOT marked Ractor-safe: without a GVL shared
+//! by all callers the paragraph above stops being true. Ruby therefore raises
+//! `Ractor::UnsafeError` when a non-main Ractor calls in.
+
 // sudachi::error::SudachiError is a large external enum; boxing it to satisfy
 // clippy::result_large_err would churn Result signatures throughout the crate
 // for no real benefit on these cold error paths.
