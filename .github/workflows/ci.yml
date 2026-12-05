@@ -101,3 +101,32 @@ jobs:
         # before it would trip a ratchet.
         if: always()
         run: bundle exec rake alloc:report
+
+  # The x64-mingw-ucrt gem cross-compiles, but the suite has never run on
+  # Windows. Until it has been seen green there, a failure here is reported
+  # without failing the workflow (and so without blocking a release).
+  test-windows:
+    name: Test (Ruby 4.0, windows-latest, experimental)
+    runs-on: windows-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oxidize-rb/actions/setup-ruby-and-rust@v1
+        with:
+          ruby-version: "4.0"
+          bundler-cache: true
+          cargo-cache: true
+
+      - name: Install the dictionary
+        shell: bash
+        run: |
+          edition=$(ruby -rjson -e 'print JSON.parse(File.read("test/conformance/fixtures/meta.json")).fetch("dict_edition")')
+          VERSION=$(ruby -rjson -e 'print JSON.parse(File.read("test/conformance/fixtures/meta.json")).fetch("dict_version")') \
+            bundle exec rake "kabosu:install:${edition}"
+
+      - name: Compile
+        run: bundle exec rake compile
+
+      - name: Test
+        run: bundle exec rake test

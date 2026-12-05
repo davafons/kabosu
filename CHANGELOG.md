@@ -87,6 +87,9 @@ return types and edge-case behaviours are different: see **Changed**.
 - `Morpheme#length`/`#size` (in characters), `#raw_surface`, `#char_range` and
   `#byte_range`.
 - `MorphemeList#length`, `#[start, length]`, `#[range]`, `#slice`.
+- A precompiled `x64-mingw-ucrt` (Windows) gem is cross-built for release. It
+  compiles and links; the test suite has not been run on Windows yet (CI has
+  an experimental, non-blocking job for it).
 - Paths may be Pathnames (anything with `#to_path`).
 - `fields:` accepts a Set, Strings in either case, and SudachiPy's `pos`.
 - `Dictionary#lookup_all_entries` releases the GVL during its scan.

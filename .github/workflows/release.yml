@@ -26,6 +26,7 @@ jobs:
           - x86_64-darwin
           - x86_64-linux
           - x86_64-linux-musl
+          - x64-mingw-ucrt
     steps:
       - uses: actions/checkout@v4
 
@@ -61,6 +62,7 @@ jobs:
           - { platform: arm64-darwin, os: macos-latest }
           - { platform: x86_64-darwin, os: macos-13 }
           - { platform: x86_64-linux-musl, os: ubuntu-latest, container: "ruby:3.4-alpine" }
+          - { platform: x64-mingw-ucrt, os: windows-latest }
           # aarch64-linux-musl is not smoke-tested: JavaScript actions do not
           # run in an Alpine container on arm64 runners.
     runs-on: ${{ matrix.os }}
@@ -71,19 +73,24 @@ jobs:
         with:
           ruby-version: "3.4"
 
+      - name: Install bash (Alpine has none)
+        if: ${{ matrix.container }}
+        shell: sh
+        run: apk add --no-cache bash
+
       - uses: actions/download-artifact@v4
         with:
           name: cross-gem-${{ matrix.platform }}
           path: pkg
 
       - name: Install the gem
-        shell: sh
+        shell: bash
         run: gem install pkg/*.gem
 
       # Sentence splitting needs no dictionary, and goes through the native
       # extension, the GVL release and the bundled resources.
       - name: Load it and call into the extension
-        shell: sh
+        shell: bash
         run: |
           ruby -e '
             require "kabosu"
