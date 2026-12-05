@@ -75,6 +75,49 @@ class TokenizerTest < Minitest::Test
     assert_raises(ArgumentError) { @tok_c.tokenize(123) }
   end
 
+  # ── tokenize_batch ──
+
+  def test_tokenize_batch_gives_the_same_lists_as_tokenizing_one_by_one
+    texts = ["東京都に住んでいる", "", "大阪も好きだ", "吾輩は猫である。" * 400, "食べました"]
+    fields = %i[surface part_of_speech reading_form begin end total_cost word_id]
+    snapshot = ->(list) { [list.internal_cost, list.map { |m| fields.map { m.public_send(_1) } }] }
+
+    batch = @tok_c.tokenize_batch(texts)
+
+    assert_equal texts.size, batch.size
+    assert(batch.all?(Kabosu::MorphemeList))
+    assert_equal texts.map { snapshot.call(@tok_c.tokenize(_1)) }, batch.map(&snapshot)
+    assert_empty @tok_c.tokenize_batch([])
+  end
+
+  def test_tokenize_batch_rejects_bad_input_as_a_whole
+    assert_raises(ArgumentError) { @tok_c.tokenize_batch("東京") }
+    assert_raises(ArgumentError) { @tok_c.tokenize_batch(["東京", 1]) }
+    assert_raises(EncodingError) { @tok_c.tokenize_batch(["東京", "\xFF"]) }
+    assert_raises(Kabosu::TokenizationError) { @tok_c.tokenize_batch(["東京", "a" * 50_000]) }
+    assert_equal [%w[東京]], @tok_c.tokenize_batch(["東京"]).map(&:surfaces)
+  end
+
+  # ── Mixed input sizes ──
+
+  # An analyzer's lattice never shrinks, so one that has seen a large document
+  # is slow on short text ever after. Large and small inputs therefore use
+  # separate analyzers: after one of each the tokenizer holds two.
+  def test_large_inputs_do_not_share_an_analyzer_with_small_ones
+    require "objspace"
+    tokenizer = @dict.tokenizer
+    short = "東京都に住んでいる"
+    long = "吾輩は猫である。" * 1000
+    expected = tokenizer.tokenize(short).surfaces
+    one_analyzer = ObjectSpace.memsize_of(tokenizer)
+
+    assert_equal long, tokenizer.tokenize(long).to_text
+    assert_operator ObjectSpace.memsize_of(tokenizer), :>=, (2 * one_analyzer) - 1024
+    5.times { assert_equal expected, tokenizer.tokenize(short).surfaces }
+    assert_equal long, tokenizer.tokenize(long).to_text
+    assert_operator ObjectSpace.memsize_of(tokenizer), :<, 3 * one_analyzer
+  end
+
   # ── Surface faithfully reconstructs input ──
 
   def test_surfaces_reconstruct_input

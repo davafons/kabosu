@@ -36,6 +36,8 @@ return types and edge-case behaviours are different: see **Changed**.
   is reported under that name (it was `synonym_group_id`), and
   `dictionary_form_word_id` is no longer listed next to `dictionary_form`
   (both still select the same field).
+- The Strings in `MorphemeList#surfaces` are frozen, like every other String
+  kabosu returns for a morpheme.
 - Every String a morpheme returns is frozen. `surface` and `dictionary_form`
   already were; `reading_form`, `normalized_form`, `user_data` and `to_s` now
   are too. Use `+m.reading_form` or `.dup` for a mutable copy.
@@ -70,6 +72,18 @@ return types and edge-case behaviours are different: see **Changed**.
   decides each part of speech once and then matches morphemes by table lookup.
   `PosMatcher` gains `~`/`invert`, `bind`, `ids`, `size`, `each`/`to_a`, and
   works as a block (`select(&matcher)`) and in `case`/`grep`.
+- `Tokenizer#tokenize_batch(texts)`: tokenizes an Array of texts with the GVL
+  released once for all of them. With 8 threads on short sentences this scaled
+  5.5x where one `tokenize` call per sentence scaled 3.0x (local measurement).
+- `MorphemeList#readings`, `#dictionary_forms`, `#normalized_forms`,
+  `#total_costs` and the new `#parts_of_speech` are read natively in one call,
+  like `#surfaces`, without making Morpheme objects.
+- `Kabosu.split_sentences(dictionary:)` accepts a `Kabosu::Dictionary`, which
+  is reused, as well as a path, which is loaded on every call.
+- `Morpheme#to_h` and `#deconstruct_keys` (pattern matching).
+- A tokenizer keeps separate analyzers for inputs over 4 KB, so one large
+  document no longer slows down every short sentence tokenized after it.
+- `Kabosu.build_user_dict` releases the GVL while it builds.
 - `Morpheme#length`/`#size` (in characters), `#raw_surface`, `#char_range` and
   `#byte_range`.
 - `MorphemeList#length`, `#[start, length]`, `#[range]`, `#slice`.

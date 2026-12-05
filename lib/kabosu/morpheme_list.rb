@@ -68,24 +68,31 @@ module Kabosu
       morphemes.dup
     end
 
+    # The bulk readers below take one native call for the whole list and make
+    # no Morpheme objects: prefer them to `list.map(&:surface)` and the like.
+
     def surfaces
       @native ? @native.surfaces : map(&:surface)
     end
 
     def readings
-      map(&:reading_form)
+      @native ? @native.reading_forms : map(&:reading_form)
     end
 
     def dictionary_forms
-      map(&:dictionary_form)
+      @native ? @native.dictionary_forms : map(&:dictionary_form)
     end
 
     def normalized_forms
-      map(&:normalized_form)
+      @native ? @native.normalized_forms : map(&:normalized_form)
+    end
+
+    def parts_of_speech
+      @native ? @native.parts_of_speech : map(&:part_of_speech)
     end
 
     def total_costs
-      map(&:total_cost)
+      @native ? @native.total_costs : map(&:total_cost)
     end
 
     def synonym_group_ids

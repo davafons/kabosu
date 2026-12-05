@@ -88,6 +88,35 @@ class IntegrationTest < Minitest::Test
     end
   end
 
+  # ── Bulk readers ──
+
+  def test_bulk_readers_match_the_morphemes_and_are_frozen
+    list = @tok_c.tokenize("東京都に住んでいた。ズィーガンボルト")
+    readers = { surfaces: :surface, readings: :reading_form, dictionary_forms: :dictionary_form,
+                normalized_forms: :normalized_form, parts_of_speech: :part_of_speech, total_costs: :total_cost }
+
+    readers.each do |bulk, single|
+      values = list.public_send(bulk)
+
+      assert_equal list.map(&single), values, bulk
+      assert(values.all?(&:frozen?), "#{bulk} returned something mutable")
+      assert_equal values, Kabosu::MorphemeList.new(list.to_a).public_send(bulk), "#{bulk} of an Array-backed list"
+    end
+    assert_same list.first.part_of_speech, list.parts_of_speech.first
+  end
+
+  # ── Sentence splitting with a loaded dictionary ──
+
+  def test_split_sentences_accepts_a_dictionary_instead_of_a_path
+    text = "株式会社テスト。東京都に住んでいる。"
+    by_path = Kabosu.split_sentences(text, with_checker: true, dictionary: Kabosu::Dictionary.path)
+
+    assert_equal by_path, Kabosu.split_sentences(text, dictionary: @dict)
+    assert_equal by_path, Kabosu.split_sentences(text, with_checker: true, dictionary: @dict)
+    assert_equal by_path, Kabosu.split_sentences(text, dictionary: @dict, ranges: true).map(&:text)
+    assert_raises(ArgumentError) { Kabosu.split_sentences(text, dictionary: @tok_c) }
+  end
+
   # ── group_morphemes (native Rust path) ──
 
   def test_group_morphemes_produces_fewer_groups_than_raw_morphemes

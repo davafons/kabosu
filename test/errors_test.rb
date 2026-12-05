@@ -120,8 +120,21 @@ class ErrorsTest < Minitest::Test
   end
 
   def test_other_encodings_are_transcoded
-    assert_equal %w[東京都], @tok.tokenize("東京都".encode("UTF-16LE")).surfaces
-    assert_equal %w[東京都], @tok.tokenize("東京都".encode("EUC-JP")).surfaces
+    %w[UTF-16LE EUC-JP Shift_JIS Windows-31J].each do |encoding|
+      list = @tok.tokenize("東京都に住む".encode(encoding))
+
+      assert_equal %w[東京都 に 住む], list.surfaces, encoding
+      assert_equal [Encoding::UTF_8], list.surfaces.map(&:encoding).uniq
+      assert_equal [0, 9], [list.first.begin, list.first.end], "offsets are into the UTF-8 text"
+    end
+    assert_equal %w[東京都], @dict.lookup("東京都".encode("Shift_JIS")).surfaces.last(1)
+  end
+
+  def test_bytes_that_are_invalid_in_their_own_encoding_are_an_encoding_error
+    broken_sjis = "\x93\x8C\x8B\x9E\xFF".dup.force_encoding("Shift_JIS")
+
+    assert_raises(EncodingError) { @tok.tokenize(broken_sjis) }
+    assert_raises(EncodingError) { @tok.tokenize_batch(["東京", broken_sjis]) }
   end
 
   # ── Other entry points ──

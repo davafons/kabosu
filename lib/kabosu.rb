@@ -215,7 +215,19 @@ module Kabosu
       MorphemeList.new(_tokenize(Arguments.string(text, "text")))
     end
 
-    private :_tokenize
+    # Tokenizes each text of an Array, returning one MorphemeList per text.
+    #
+    # The same as `texts.map { tokenize(_1) }`, but the GVL is released once
+    # for the whole batch rather than once per text. With several threads
+    # tokenizing short texts, that hand-off is what they spend their time
+    # waiting for, so batching sentences is noticeably faster there.
+    def tokenize_batch(texts)
+      raise ArgumentError, "texts must be an Array of Strings" unless texts.is_a?(Array) && texts.all?(String)
+
+      _tokenize_batch(texts).map! { MorphemeList.new(_1) }
+    end
+
+    private :_tokenize, :_tokenize_batch
   end
 
   class Morpheme
@@ -243,6 +255,25 @@ module Kabosu
 
     alias size length
 
+    FIELDS = %i[surface part_of_speech part_of_speech_id dictionary_form normalized_form reading_form
+                begin_c end_c begin end oov? dictionary_id word_id synonym_group_ids user_data].freeze
+
+    # The morpheme as a Hash, keyed by reader name (`oov?` is `:oov`).
+    def to_h
+      deconstruct_keys(nil)
+    end
+
+    # For pattern matching:
+    #
+    #   case morpheme
+    #   in { part_of_speech: ["名詞", *], surface: } then …
+    #   end
+    def deconstruct_keys(keys)
+      (keys ? FIELDS.select { keys.include?(_1.to_s.delete_suffix("?").to_sym) } : FIELDS).to_h do |reader|
+        [reader.to_s.delete_suffix("?").to_sym, public_send(reader)]
+      end
+    end
+
     private :_split
   end
 
@@ -266,25 +297,23 @@ module Kabosu
     # limit::        longest sentence to look for, in bytes.
     # ranges::       return SentenceRange objects (byte offsets plus text).
     # with_checker:: consult a dictionary so that a boundary never falls inside
-    #                a word; `dictionary` is its path (default: Dictionary.path).
+    #                a word.
+    # dictionary::   that dictionary: a Kabosu::Dictionary, which is reused, or
+    #                the path of a system dictionary, which is loaded on every
+    #                call (default: Dictionary.path). Implies with_checker.
     def split_sentences(text, limit: nil, with_checker: false, ranges: false, dictionary: nil)
       Arguments.string(text, "text")
       raise ArgumentError, "limit must be an Integer or nil" unless limit.nil? || limit.is_a?(Integer)
       raise ArgumentError, "limit must be greater than 0" if limit && limit < 1
 
       Arguments.boolean(ranges, "ranges")
-      dictionary = Arguments.optional_path(dictionary, "dictionary")
-      dict_path = (dictionary || Dictionary.path if Arguments.boolean(with_checker, "with_checker"))
+      dictionary = Arguments.path(dictionary, "dictionary") unless dictionary.nil? || dictionary.is_a?(Dictionary)
+      checker = dictionary || (Dictionary.path if Arguments.boolean(with_checker, "with_checker"))
 
-      if ranges
-        _split_sentences_with_ranges(text, limit, dict_path).map do |(start, finish, sentence)|
-          SentenceRange.new(start, finish, sentence)
-        end
-      else
-        _split_sentences(text, limit, dict_path)
-      end
+      sentences = _split_sentences(text, limit, checker, ranges)
+      ranges ? sentences.map! { |start, finish, sentence| SentenceRange.new(start, finish, sentence) } : sentences
     end
 
-    private :_build_user_dict, :_split_sentences, :_split_sentences_with_ranges
+    private :_build_user_dict, :_split_sentences
   end
 end

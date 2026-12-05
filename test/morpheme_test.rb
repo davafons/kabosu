@@ -70,6 +70,30 @@ class MorphemeTest < Minitest::Test
     @tok.tokenize(TEXT).each { assert_same _1.surface, _1.raw_surface }
   end
 
+  # ── Hashes and pattern matching ──
+
+  def test_to_h
+    hash = @tok.tokenize("東京都").first.to_h
+
+    assert_equal Kabosu::Morpheme::FIELDS.map { _1.to_s.delete_suffix("?").to_sym }, hash.keys
+    assert_equal ["東京都", "トウキョウト", false, 0...3],
+                 [hash[:surface], hash[:reading_form], hash[:oov], hash[:begin_c]...hash[:end_c]].flatten
+    assert_equal "名詞", hash[:part_of_speech].first
+  end
+
+  def test_pattern_matching
+    matched = @tok.tokenize("東京都に住んでいる").filter_map do |m|
+      case m
+      in { part_of_speech: ["動詞", *], dictionary_form: } then [:verb, dictionary_form]
+      in { part_of_speech: ["名詞", "固有名詞", *], surface:, oov: false } then [:name, surface]
+      else nil
+      end
+    end
+
+    assert_equal [[:name, "東京都"], [:verb, "住む"], [:verb, "いる"]], matched
+    assert_equal({ surface: "東京都" }, @tok.tokenize("東京都").first.deconstruct_keys([:surface]))
+  end
+
   # ── Lifetimes ──
 
   def test_morphemes_outlive_their_list_tokenizer_and_dictionary

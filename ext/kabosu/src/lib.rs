@@ -40,7 +40,7 @@ use magnus::{function, method, Error, Module, Object, Ruby};
 use dictionary::RbDictionary;
 use morpheme::RbMorpheme;
 use morpheme_list::RbMorphemeList;
-use splitter::{split_sentences, split_sentences_with_ranges};
+use splitter::split_sentences;
 
 use tokenizer::RbTokenizer;
 
@@ -49,11 +49,7 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     let module = ruby.define_module("Kabosu")?;
     errors::define_classes(ruby, module)?;
 
-    module.define_module_function("_split_sentences", function!(split_sentences, 3))?;
-    module.define_module_function(
-        "_split_sentences_with_ranges",
-        function!(split_sentences_with_ranges, 3),
-    )?;
+    module.define_module_function("_split_sentences", function!(split_sentences, 4))?;
 
     module.define_module_function("_build_user_dict", function!(user_dict::build_user_dict, 4))?;
 
@@ -84,6 +80,20 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     list_class.define_method("morpheme_at", method!(RbMorphemeList::morpheme_at, 1))?;
     list_class.define_method("morphemes", method!(RbMorphemeList::morphemes, 0))?;
     list_class.define_method("surfaces", method!(RbMorphemeList::surfaces, 0))?;
+    list_class.define_method("reading_forms", method!(RbMorphemeList::reading_forms, 0))?;
+    list_class.define_method(
+        "dictionary_forms",
+        method!(RbMorphemeList::dictionary_forms, 0),
+    )?;
+    list_class.define_method(
+        "normalized_forms",
+        method!(RbMorphemeList::normalized_forms, 0),
+    )?;
+    list_class.define_method(
+        "parts_of_speech",
+        method!(RbMorphemeList::parts_of_speech, 0),
+    )?;
+    list_class.define_method("total_costs", method!(RbMorphemeList::total_costs, 0))?;
     list_class.define_method(
         "group_morphemes",
         method!(RbMorphemeList::group_morphemes, 0),
@@ -92,6 +102,7 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     // Kabosu::Tokenizer
     let tok_class = module.define_class("Tokenizer", ruby.class_object())?;
     tok_class.define_method("_tokenize", method!(RbTokenizer::tokenize, 1))?;
+    tok_class.define_method("_tokenize_batch", method!(RbTokenizer::tokenize_batch, 1))?;
     tok_class.define_method("mode", method!(RbTokenizer::mode, 0))?;
     tok_class.define_method("fields", method!(RbTokenizer::fields, 0))?;
     tok_class.define_method("debug?", method!(RbTokenizer::is_debug, 0))?;

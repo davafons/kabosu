@@ -131,6 +131,11 @@ impl RbDictionary {
         })
     }
 
+    /// The dictionary itself, for native code that outlives this call.
+    pub(crate) fn shared(&self) -> Dict {
+        self.inner.clone()
+    }
+
     fn entry(&self, word_id: WordId) -> SudachiResult<RbMorpheme> {
         let entry = Entry::from_word_id(self.inner.clone(), word_id, InfoSubset::all())?;
         Ok(RbMorpheme::standalone(entry, self.pos_table))

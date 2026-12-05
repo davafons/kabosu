@@ -1,4 +1,5 @@
 use magnus::typed_data::Obj;
+use magnus::value::ReprValue;
 use magnus::{gc, DataTypeFunctions, Error, RArray, Ruby, TypedData};
 use std::mem::size_of;
 use sudachi::analysis::mlist::MorphemeList;
@@ -47,6 +48,13 @@ impl Drop for RbMorphemeList {
     fn drop(&mut self) {
         report_native_memory(-self.reported_bytes);
     }
+}
+
+#[derive(Clone, Copy)]
+enum Form {
+    Reading,
+    Dictionary,
+    Normalized,
 }
 
 /// Bytes an `InputBuffer` holds per byte of text: the original and normalized
@@ -112,12 +120,60 @@ impl RbMorphemeList {
         Ok(morphemes)
     }
 
+    // The bulk readers: one value per morpheme, straight from the analysis,
+    // without making a Morpheme object for any of them. Strings are frozen,
+    // like the ones a Morpheme returns.
+
+    fn forms(&self, ruby: &Ruby, form: Form) -> Result<RArray, Error> {
+        let forms = ruby.ary_new_capa(self.list.len());
+        for morpheme in self.list.iter() {
+            let string = ruby.str_new(match form {
+                Form::Reading => morpheme.reading_form(),
+                Form::Dictionary => morpheme.dictionary_form(),
+                Form::Normalized => morpheme.normalized_form(),
+            });
+            string.freeze();
+            forms.push(string)?;
+        }
+        Ok(forms)
+    }
+
     pub(crate) fn surfaces(ruby: &Ruby, rb_self: &Self) -> Result<RArray, Error> {
         let surfaces = ruby.ary_new_capa(rb_self.list.len());
         for morpheme in rb_self.list.iter() {
-            surfaces.push(ruby.str_new(&morpheme.surface()))?;
+            let surface = ruby.str_new(&morpheme.surface());
+            surface.freeze();
+            surfaces.push(surface)?;
         }
         Ok(surfaces)
+    }
+
+    pub(crate) fn reading_forms(ruby: &Ruby, rb_self: &Self) -> Result<RArray, Error> {
+        rb_self.forms(ruby, Form::Reading)
+    }
+
+    pub(crate) fn dictionary_forms(ruby: &Ruby, rb_self: &Self) -> Result<RArray, Error> {
+        rb_self.forms(ruby, Form::Dictionary)
+    }
+
+    pub(crate) fn normalized_forms(ruby: &Ruby, rb_self: &Self) -> Result<RArray, Error> {
+        rb_self.forms(ruby, Form::Normalized)
+    }
+
+    pub(crate) fn parts_of_speech(ruby: &Ruby, rb_self: &Self) -> Result<RArray, Error> {
+        let parts = ruby.ary_new_capa(rb_self.list.len());
+        for morpheme in rb_self.list.iter() {
+            parts.push(rb_self.pos_table.get(ruby, morpheme.part_of_speech_id())?)?;
+        }
+        Ok(parts)
+    }
+
+    pub(crate) fn total_costs(ruby: &Ruby, rb_self: &Self) -> Result<RArray, Error> {
+        let costs = ruby.ary_new_capa(rb_self.list.len());
+        for morpheme in rb_self.list.iter() {
+            costs.push(morpheme.total_cost())?;
+        }
+        Ok(costs)
     }
 
     /// jpdb-style grouping: an Array of Arrays of `Kabosu::Morpheme`.

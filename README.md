@@ -118,6 +118,7 @@ The fourth version number is kabosu's own; this release reworks the binding and 
 | `m.reading_form`, `normalized_form`, `user_data`, `to_s` returned mutable Strings | Frozen, like `surface` and `dictionary_form`. Use `+m.reading_form` for a mutable copy. |
 | With `fields:`, `a_unit_split`, `word_structure`, `synonym_group_ids`, `split` … read the full entry anyway | They use only the fields that were loaded. No change without `fields:`. |
 | Parts of `m.split` had the parent's `total_cost` | They have sudachi.rs's value for split nodes, `2147483647`. |
+| `list.surfaces` returned mutable Strings | Frozen too. |
 | `list.to_s # => "#<Kabosu::MorphemeList…>"` | The surfaces joined by spaces; `inspect` is unchanged. |
 | `Dictionary._new`, `#_create`, `Tokenizer#_tokenize`, `Kabosu::TokenBatch` | Private or gone; they were never public API. |
 | Errors re-raised from `RuntimeError` with a `cause` | Raised directly as the right `Kabosu::*Error`; a missing dictionary is always `DictionaryError`, whatever its path looks like. |
@@ -187,6 +188,7 @@ Bad arguments raise `ArgumentError`.
 ## Threads, processes and Ractors
 
 - **Threads.** A `Dictionary` and a `Tokenizer` can be shared by any number of threads; create them once (for example at boot) and reuse them. `tokenize` releases the GVL while it analyzes, so threads tokenize in parallel, each on its own analyzer drawn from a small pool the tokenizer owns. `Dictionary#lookup_all_entries` and `Kabosu.split_sentences` release it too.
+- **Many short texts from several threads.** Use `tokenizer.tokenize_batch(texts)`: it returns one `MorphemeList` per text but releases the GVL once for the whole batch instead of once per text. Handing the GVL back and forth after every sentence is what threads otherwise spend their time waiting for.
 - **Results.** A `MorphemeList` and its morphemes are ordinary Ruby objects: readable from any thread, and valid for as long as you hold them, even after the tokenizer and dictionary that made them are gone.
 - **fork.** Objects created before a `fork` keep working in the child, and the dictionary's memory-mapped pages stay shared, so preloading in a forking server is cheap.
 - **Ractors are not supported.** The extension is not marked Ractor-safe: calling it from a non-main Ractor raises `Ractor::UnsafeError`, and its objects can be neither shared with nor copied into a Ractor. Use threads.
@@ -215,6 +217,16 @@ list[0]          # one Morpheme
 list[0, 2]       # an Array of Morphemes, as are list[1..] and list.first(2)
 list.internal_cost
 
+# Whole-list readers: one native call each, no Morpheme objects made
+list.surfaces; list.readings; list.dictionary_forms; list.normalized_forms
+list.parts_of_speech; list.total_costs
+
+# Pattern matching and Hashes
+case list.first
+in { part_of_speech: ["名詞", *], surface: } then surface
+end
+list.first.to_h
+
 # Dictionary prefix lookup (the query is normalized first, like tokenization)
 dict.lookup("東京都").surfaces   # => ["東", …, "東京", "東京都"]
 
@@ -224,7 +236,7 @@ m.split(mode: :a).surfaces
 
 # Sentence splitting
 Kabosu.split_sentences("東京都に住んでいる。大阪も好きだ。", ranges: true)
-Kabosu.split_sentences("長い文...", limit: 12, with_checker: true)
+Kabosu.split_sentences("長い文...", limit: 12, dictionary: dict)  # never split inside a word
 ```
 
 Paths may be Strings or Pathnames. `Dictionary#create` is the older name of `#tokenizer` and still works.

@@ -99,7 +99,7 @@ by `test/conformance_test.rb` instead of against SudachiPy.
 
 **kabosu adds**, with no SudachiPy equivalent: a `MorphemeList` with bulk
 accessors (`surfaces`, `readings`, `dictionary_forms`, `normalized_forms`,
-`total_costs`), POS filtering (`select_pos`/`reject_pos`), jpdb-style
+`total_costs`, `parts_of_speech`), `tokenize_batch`, POS filtering (`select_pos`/`reject_pos`), jpdb-style
 `group_morphemes`, sentence splitting (`Kabosu.split_sentences`), and built-in
 dictionary management (`Kabosu::Dictionary.install/list/path`).
 
