@@ -218,9 +218,10 @@ module Kabosu
     # Tokenizes each text of an Array, returning one MorphemeList per text.
     #
     # The same as `texts.map { tokenize(_1) }`, but the GVL is released once
-    # for the whole batch rather than once per text. With several threads
+    # per 64 KB of text rather than once per text. With several threads
     # tokenizing short texts, that hand-off is what they spend their time
-    # waiting for, so batching sentences is noticeably faster there.
+    # waiting for, so batching sentences is noticeably faster there. Every
+    # text is checked before any is analyzed: one bad text fails the batch.
     def tokenize_batch(texts)
       raise ArgumentError, "texts must be an Array of Strings" unless texts.is_a?(Array) && texts.all?(String)
 

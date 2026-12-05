@@ -17,7 +17,6 @@ use sudachi::text_normalizer::TextNormalizer;
 
 use crate::errors::{
     arg_error, config_error, dictionary_error, dictionary_load_error, kabosu_error, lookup_error,
-    panic_message,
 };
 use crate::morpheme::{Entry, RbMorpheme};
 use crate::morpheme_list::RbMorphemeList;
@@ -195,11 +194,12 @@ impl RbDictionary {
             let found = dict.lookup_all_entries_subset(&surface, InfoSubset::HEADWORD)?;
             Ok(found.iter().map(|entry| entry.word_id()).collect())
         })
-        .map_err(|panic| {
-            lookup_error(format_args!(
-                "panic while scanning the dictionary: {}",
-                panic_message(&*panic)
-            ))
+        .map_err(|stopped| {
+            stopped.into_error(|message| {
+                lookup_error(format_args!(
+                    "panic while scanning the dictionary: {message}"
+                ))
+            })
         })?
         .map_err(lookup_error)?;
 

@@ -109,13 +109,34 @@ class TokenizerTest < Minitest::Test
     short = "東京都に住んでいる"
     long = "吾輩は猫である。" * 1000
     expected = tokenizer.tokenize(short).surfaces
-    one_analyzer = ObjectSpace.memsize_of(tokenizer)
+    small = ObjectSpace.memsize_of(tokenizer)
 
     assert_equal long, tokenizer.tokenize(long).to_text
-    assert_operator ObjectSpace.memsize_of(tokenizer), :>=, (2 * one_analyzer) - 1024
+    both = ObjectSpace.memsize_of(tokenizer)
+
+    assert_operator both, :>, 2 * small, "a second, larger analyzer joined the small one"
     5.times { assert_equal expected, tokenizer.tokenize(short).surfaces }
     assert_equal long, tokenizer.tokenize(long).to_text
-    assert_operator ObjectSpace.memsize_of(tokenizer), :<, 3 * one_analyzer
+    assert_equal both, ObjectSpace.memsize_of(tokenizer), "each size went back to its own analyzer"
+  end
+
+  # A batch does the same text by text: one long text does not put the short
+  # ones on the large analyzer.
+  def test_a_batch_uses_an_analyzer_per_size_class
+    require "objspace"
+    short = "東京都に住んでいる"
+    long = "吾輩は猫である。" * 1000
+    one_by_one = @dict.tokenizer
+    [short, long].each { one_by_one.tokenize(_1) }
+    batched = @dict.tokenizer
+    idle = ObjectSpace.memsize_of(batched)
+
+    batched.tokenize_batch([short] * 3)
+    only_small = ObjectSpace.memsize_of(batched)
+    batched.tokenize_batch([short, long, short])
+
+    assert_operator only_small, :>, idle
+    assert_equal ObjectSpace.memsize_of(one_by_one), ObjectSpace.memsize_of(batched)
   end
 
   # ── Surface faithfully reconstructs input ──

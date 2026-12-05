@@ -22,6 +22,12 @@ return types and edge-case behaviours are different: see **Changed**.
   missing dictionary under `~/.config/` into a `ConfigError` and
   `Ractor::UnsafeError` into a `DictionaryError`. The extension now raises the
   right `Kabosu::*Error` itself.
+- **An exception delivered during a call leaked what the call was using.**
+  `Timeout`, `Thread#raise` and `Thread#kill` arriving while the GVL was
+  released jumped out of the native code without running its cleanup. Calls
+  now finish their cleanup first and re-raise afterwards.
+- Input over the 49,149-byte limit is refused before it is copied; a failed
+  call with a very large String used to leave a copy of it in the tokenizer.
 - `Dictionary#lookup` took time quadratic in the length of the query (4 s for
   16,000 characters); it is a single pass now.
 - `Morpheme#inspect` did not escape quotes.
@@ -73,7 +79,7 @@ return types and edge-case behaviours are different: see **Changed**.
   `PosMatcher` gains `~`/`invert`, `bind`, `ids`, `size`, `each`/`to_a`, and
   works as a block (`select(&matcher)`) and in `case`/`grep`.
 - `Tokenizer#tokenize_batch(texts)`: tokenizes an Array of texts with the GVL
-  released once for all of them. With 8 threads on short sentences this scaled
+  released once per 64 KB of text instead of once per text. With 8 threads on short sentences this scaled
   5.5x where one `tokenize` call per sentence scaled 3.0x (local measurement).
 - `MorphemeList#readings`, `#dictionary_forms`, `#normalized_forms`,
   `#total_costs` and the new `#parts_of_speech` are read natively in one call,
@@ -96,6 +102,8 @@ return types and edge-case behaviours are different: see **Changed**.
 - Paths may be Pathnames (anything with `#to_path`).
 - `fields:` accepts a Set, Strings in either case, and SudachiPy's `pos`.
 - `Dictionary#lookup_all_entries` releases the GVL during its scan.
-- Native memory is reported to Ruby's GC and to `ObjectSpace.memsize_of`.
+- Native memory is reported to Ruby's GC and to `ObjectSpace.memsize_of`. An
+  analyzer is reported by the longest input it has seen (about 11 MB after a
+  45 KB document).
 - Documented: thread safety, `fork`, the 49,149-byte input limit, and that
   Ractors are refused (`Ractor::UnsafeError`).

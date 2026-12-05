@@ -8,7 +8,7 @@ use sudachi::dic::binary_loader::LoadedDictionary;
 use sudachi::dic::build::DictBuilder;
 use sudachi::error::{SudachiError, SudachiResult};
 
-use crate::errors::{arg_error, dictionary_error, panic_message};
+use crate::errors::{arg_error, dictionary_error};
 use crate::nogvl::without_gvl;
 
 /// Compiles user-dictionary CSV sources against one system dictionary, the
@@ -34,11 +34,12 @@ pub(crate) fn build_user_dict(
             description.unwrap_or_default(),
         )
     })
-    .map_err(|panic| {
-        dictionary_error(format_args!(
-            "panic while building a user dictionary: {}",
-            panic_message(&*panic)
-        ))
+    .map_err(|stopped| {
+        stopped.into_error(|message| {
+            dictionary_error(format_args!(
+                "panic while building a user dictionary: {message}"
+            ))
+        })
     })?
     .map_err(dictionary_error)
 }

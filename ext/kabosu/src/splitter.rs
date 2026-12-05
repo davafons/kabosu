@@ -6,7 +6,7 @@ use sudachi::error::SudachiResult;
 use sudachi::sentence_splitter::{SentenceSplitter, SplitSentences};
 
 use crate::dictionary::{Dict, RbDictionary};
-use crate::errors::{arg_error, panic_message, sentence_split_error};
+use crate::errors::{arg_error, sentence_split_error};
 use crate::nogvl::without_gvl;
 
 struct SentenceChunk {
@@ -76,11 +76,10 @@ pub(crate) fn split_sentences(
 ) -> Result<RArray, Error> {
     let checker = Checker::from_value(checker)?;
     let chunks = without_gvl(|| split(&text, limit, &checker))
-        .map_err(|panic| {
-            sentence_split_error(format_args!(
-                "panic during sentence split: {}",
-                panic_message(&*panic)
-            ))
+        .map_err(|stopped| {
+            stopped.into_error(|message| {
+                sentence_split_error(format_args!("panic during sentence split: {message}"))
+            })
         })?
         .map_err(sentence_split_error)?;
 
