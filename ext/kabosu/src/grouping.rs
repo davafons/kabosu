@@ -2,12 +2,14 @@ use magnus::{Error, RArray, Ruby};
 use std::sync::Arc;
 use sudachi::dic::dictionary::JapaneseDictionary;
 
+use crate::dictionary::PosTable;
 use crate::morpheme::{rb_morpheme_from_data, MorphemeData};
 
 /// Group raw `MorphemeData` into jpdb-style chips.
 pub(crate) fn group_morphemes_rust(
     morphemes: &[MorphemeData],
     dict: &Arc<JapaneseDictionary>,
+    pos_table: PosTable,
     debug: bool,
 ) -> Result<RArray, Error> {
     let ruby = Ruby::get().unwrap();
@@ -29,7 +31,7 @@ pub(crate) fn group_morphemes_rust(
     for group in groups {
         let group_ary = ruby.ary_new();
         for data in group {
-            group_ary.push(rb_morpheme_from_data(data, dict.clone(), debug))?;
+            group_ary.push(rb_morpheme_from_data(data, dict.clone(), pos_table, debug))?;
         }
         result.push(group_ary)?;
     }

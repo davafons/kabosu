@@ -2,8 +2,7 @@ use magnus::typed_data::Obj;
 use magnus::value::{Opaque, ReprValue};
 use magnus::{gc, DataTypeFunctions, Error, RArray, RString, Ruby, TypedData, Value};
 use std::cell::OnceCell;
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 use sudachi::analysis::morpheme::{Morpheme as SudachiMorpheme, SingleMorpheme};
 use sudachi::analysis::Mode;
 use sudachi::dic::dictionary::JapaneseDictionary;
@@ -12,6 +11,7 @@ use sudachi::dic::word_id::WordId;
 use sudachi::dic::DictionaryAccess;
 use sudachi::text_normalizer::TextNormalizer;
 
+use crate::dictionary::PosTable;
 use crate::errors::sudachi_error;
 use crate::parsing::parse_mode;
 
@@ -94,25 +94,20 @@ where
     }
 }
 
-#[derive(Clone, Copy)]
-struct CachedRArray(RArray);
-unsafe impl Send for CachedRArray {}
-
-static POS_CACHE: OnceLock<Mutex<HashMap<(usize, u16), CachedRArray>>> = OnceLock::new();
-
 pub(crate) fn rb_morpheme_from_data(
     data: MorphemeData,
     dict: Arc<JapaneseDictionary>,
+    pos_table: PosTable,
     debug: bool,
 ) -> RbMorpheme {
     RbMorpheme {
         data,
         dict,
+        pos_table,
         debug,
         word_fields: OnceCell::new(),
         surface_cache: OnceCell::new(),
         dictionary_form_cache: OnceCell::new(),
-        pos_cache: OnceCell::new(),
     }
 }
 
@@ -203,6 +198,7 @@ fn ids_to_array<T: magnus::IntoValue + Copy>(ids: &[T]) -> Result<RArray, Error>
 pub(crate) struct RbMorpheme {
     data: MorphemeData,
     dict: Arc<JapaneseDictionary>,
+    pos_table: PosTable,
     debug: bool,
     word_fields: OnceCell<LazyWordFields>,
     // Ruby objects handed to the same caller over and over: built once per
@@ -210,20 +206,18 @@ pub(crate) struct RbMorpheme {
     // for why they are frozen.
     surface_cache: OnceCell<Opaque<RString>>,
     dictionary_form_cache: OnceCell<Opaque<RString>>,
-    pos_cache: OnceCell<Opaque<RArray>>,
 }
 
 impl DataTypeFunctions for RbMorpheme {
-    // The cached surface is reachable only from Rust, so the GC cannot see it
-    // without being told. Missing this would let a live String be collected.
+    // The cached Strings and the POS table are reachable only from Rust, so
+    // the GC cannot see them without being told. The table is marked by every
+    // morpheme so that it outlives the dictionary object it came from.
     fn mark(&self, marker: &gc::Marker) {
+        self.pos_table.mark(marker);
         if let Some(cached) = self.surface_cache.get() {
             marker.mark(*cached);
         }
         if let Some(cached) = self.dictionary_form_cache.get() {
-            marker.mark(*cached);
-        }
-        if let Some(cached) = self.pos_cache.get() {
             marker.mark(*cached);
         }
     }
@@ -406,8 +400,8 @@ impl RbMorpheme {
     // mutable String and a mutable COPY for a frozen one, so a shared mutable
     // surface would let an innocent `buf = +m.surface; buf << other` write through
     // into the cache and corrupt every later read. Frozen, that idiom keeps
-    // working unchanged and anything else fails loudly. `part_of_speech` freezes
-    // what it caches for the same reason.
+    // working unchanged and anything else fails loudly. The dictionary's POS
+    // table is frozen for the same reason.
     // Takes `&Ruby` as its first parameter rather than calling `Ruby::get()`.
     // magnus hands that handle over for free (`Ruby::get_with` is
     // `Self(PhantomData)`, zero instructions), where `Ruby::get()` costs a
@@ -420,54 +414,8 @@ impl RbMorpheme {
         frozen_string(ruby, &rb_self.surface_cache, &rb_self.data.surface)
     }
 
-    // Asked more than any other method on this class: 35.7 times per morpheme on
-    // a real workload. The process-wide POS_CACHE below already makes the ANSWER
-    // free of allocation, but every one of those calls still took a global Mutex
-    // and hashed a key to reach it. A morpheme's part of speech cannot change, so
-    // the first ask is remembered here and the rest never reach the lock.
     pub(crate) fn part_of_speech(ruby: &Ruby, rb_self: &Self) -> Result<RArray, Error> {
-        if let Some(cached) = rb_self.pos_cache.get() {
-            return Ok(ruby.get_inner(*cached));
-        }
-
-        let ary = rb_self.pos_from_shared_cache()?;
-        let _ = rb_self.pos_cache.set(Opaque::from(ary));
-        Ok(ary)
-    }
-
-    fn pos_from_shared_cache(&self) -> Result<RArray, Error> {
-        let dict_ptr = Arc::as_ptr(&self.dict) as usize;
-        let pos_id = self.data.pos_id;
-
-        {
-            let cache = POS_CACHE
-                .get_or_init(|| Mutex::new(HashMap::new()))
-                .lock()
-                .unwrap();
-            if let Some(&cached) = cache.get(&(dict_ptr, pos_id)) {
-                return Ok(cached.0);
-            }
-        }
-
-        let ruby = Ruby::get().unwrap();
-        let ary = ruby.ary_new();
-        for s in self.dict.grammar().pos_components(pos_id) {
-            let rstr: RString = ruby.str_new(s);
-            rstr.as_value().freeze();
-            ary.push(rstr)?;
-        }
-        ary.as_value().freeze();
-        // Pin permanently: POS combinations are bounded (~hundreds) and frozen
-        // arrays are tiny. The cache lives for the process lifetime.
-        gc::register_mark_object(ary);
-
-        POS_CACHE
-            .get_or_init(|| Mutex::new(HashMap::new()))
-            .lock()
-            .unwrap()
-            .insert((dict_ptr, pos_id), CachedRArray(ary));
-
-        Ok(ary)
+        rb_self.pos_table.get(ruby, rb_self.data.pos_id)
     }
 
     pub(crate) fn part_of_speech_id(&self) -> u16 {
@@ -596,6 +544,7 @@ impl RbMorpheme {
         let morpheme = rb_morpheme_from_data(
             data_from_single(&single),
             rb_self.dict.clone(),
+            rb_self.pos_table,
             rb_self.debug,
         );
         Ok(ruby.obj_wrap(morpheme).as_value())
@@ -651,12 +600,18 @@ impl RbMorpheme {
                 ary.push(rb_morpheme_from_data(
                     self.data.clone(),
                     self.dict.clone(),
+                    self.pos_table,
                     self.debug,
                 ))?;
             }
         } else {
             for child in children {
-                ary.push(rb_morpheme_from_data(child, self.dict.clone(), self.debug))?;
+                ary.push(rb_morpheme_from_data(
+                    child,
+                    self.dict.clone(),
+                    self.pos_table,
+                    self.debug,
+                ))?;
             }
         }
 

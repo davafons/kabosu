@@ -1,5 +1,5 @@
-use magnus::value::ReprValue;
-use magnus::{Error, RArray, Ruby, Value};
+use magnus::value::{Opaque, ReprValue};
+use magnus::{gc, DataTypeFunctions, Error, RArray, Ruby, TypedData, Value};
 use std::path::Path;
 use std::sync::Arc;
 use sudachi::config::{Config, ConfigBuilder};
@@ -34,13 +34,55 @@ fn build_dictionary_config(
     Ok(builder.push_embedded().build())
 }
 
-#[magnus::wrap(class = "Kabosu::Dictionary")]
+/// Every part of speech of a dictionary as a frozen Ruby Array of frozen
+/// Arrays of frozen Strings, indexed by POS id. Built once per dictionary and
+/// shared by reference with everything made from it, so a morpheme's
+/// `part_of_speech` is an array lookup and can never be another dictionary's.
+#[derive(Clone, Copy)]
+pub(crate) struct PosTable(Opaque<RArray>);
+
+impl PosTable {
+    fn build(ruby: &Ruby, dict: &JapaneseDictionary) -> Result<Self, Error> {
+        let pos_list = &dict.grammar().pos_list;
+        let table = ruby.ary_new_capa(pos_list.len());
+        for pos in pos_list.iter() {
+            let components = ruby.ary_new_capa(pos.len());
+            for component in pos.iter() {
+                // Interned, so the few hundred POS share their component Strings.
+                components.push(ruby.str_new(component).to_interned_str())?;
+            }
+            components.freeze();
+            table.push(components)?;
+        }
+        table.freeze();
+        Ok(Self(Opaque::from(table)))
+    }
+
+    pub(crate) fn get(&self, ruby: &Ruby, pos_id: u16) -> Result<RArray, Error> {
+        ruby.get_inner(self.0).entry(pos_id as isize)
+    }
+
+    pub(crate) fn mark(&self, marker: &gc::Marker) {
+        marker.mark(self.0);
+    }
+}
+
+#[derive(TypedData)]
+#[magnus(class = "Kabosu::Dictionary", mark, free_immediately)]
 pub(crate) struct RbDictionary {
     inner: Arc<JapaneseDictionary>,
+    pos_table: PosTable,
+}
+
+impl DataTypeFunctions for RbDictionary {
+    fn mark(&self, marker: &gc::Marker) {
+        self.pos_table.mark(marker);
+    }
 }
 
 impl RbDictionary {
     pub(crate) fn new(
+        ruby: &Ruby,
         config_path: Option<String>,
         system_dict_path: Option<String>,
         user_dicts_value: Option<Value>,
@@ -50,6 +92,7 @@ impl RbDictionary {
         let dict = JapaneseDictionary::from_cfg(&cfg).map_err(sudachi_error)?;
 
         Ok(Self {
+            pos_table: PosTable::build(ruby, &dict)?,
             inner: Arc::new(dict),
         })
     }
@@ -92,7 +135,12 @@ impl RbDictionary {
                 total_cost: 0,
                 head_word_length: info.index_form_length(),
             };
-            ary.push(rb_morpheme_from_data(data, self.inner.clone(), false))?;
+            ary.push(rb_morpheme_from_data(
+                data,
+                self.inner.clone(),
+                self.pos_table,
+                false,
+            ))?;
         }
 
         Ok(ary)
@@ -103,8 +151,12 @@ impl RbDictionary {
     pub(crate) fn each_entry(ruby: &Ruby, rb_self: &Self) -> Result<Value, Error> {
         for entry in rb_self.inner.entries() {
             let single = entry.map_err(sudachi_error)?;
-            let morpheme =
-                rb_morpheme_from_data(data_from_single(&single), rb_self.inner.clone(), false);
+            let morpheme = rb_morpheme_from_data(
+                data_from_single(&single),
+                rb_self.inner.clone(),
+                rb_self.pos_table,
+                false,
+            );
             let _: Value = ruby.yield_value(morpheme)?;
         }
         Ok(ruby.qnil().as_value())
@@ -124,6 +176,7 @@ impl RbDictionary {
             ary.push(rb_morpheme_from_data(
                 data_from_single(single),
                 self.inner.clone(),
+                self.pos_table,
                 false,
             ))?;
         }
@@ -151,6 +204,7 @@ impl RbDictionary {
         Ok(rb_morpheme_from_data(
             data_from_single(&single),
             self.inner.clone(),
+            self.pos_table,
             false,
         ))
     }
@@ -173,6 +227,7 @@ impl RbDictionary {
         let mode = parse_mode(mode_str.as_deref())?;
         Ok(RbTokenizer::new(
             self.inner.clone(),
+            self.pos_table,
             mode,
             subset,
             debug.unwrap_or(false),

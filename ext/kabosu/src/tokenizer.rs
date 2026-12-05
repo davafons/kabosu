@@ -1,4 +1,4 @@
-use magnus::{Error, RArray, Ruby};
+use magnus::{gc, DataTypeFunctions, Error, RArray, Ruby, TypedData};
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -8,6 +8,7 @@ use sudachi::dic::dictionary::JapaneseDictionary;
 use sudachi::dic::subset::InfoSubset;
 use sudachi::prelude::MorphemeList;
 
+use crate::dictionary::PosTable;
 use crate::errors::sudachi_error;
 use crate::morpheme::{build_morpheme_data, MorphemeData};
 use crate::nogvl::{report_native_memory, run_without_gvl};
@@ -152,18 +153,27 @@ fn assert_thread_safety() {
     assert_send_sync::<AnalyzerPool>();
 }
 
-#[magnus::wrap(class = "Kabosu::Tokenizer")]
+#[derive(TypedData)]
+#[magnus(class = "Kabosu::Tokenizer", mark, free_immediately)]
 pub(crate) struct RbTokenizer {
     pool: AnalyzerPool,
+    pos_table: PosTable,
     mode: Mode,
     debug: bool,
     subset: InfoSubset,
     last_internal_cost: Cell<i32>,
 }
 
+impl DataTypeFunctions for RbTokenizer {
+    fn mark(&self, marker: &gc::Marker) {
+        self.pos_table.mark(marker);
+    }
+}
+
 impl RbTokenizer {
     pub(crate) fn new(
         dict: Arc<JapaneseDictionary>,
+        pos_table: PosTable,
         mode: Mode,
         subset: InfoSubset,
         debug: bool,
@@ -172,6 +182,7 @@ impl RbTokenizer {
 
         Self {
             pool: AnalyzerPool::new(dict, mode),
+            pos_table,
             mode,
             debug,
             subset,
@@ -218,6 +229,7 @@ impl RbTokenizer {
         Ok(RbTokenBatch::new(
             analyzed.morphemes,
             self.pool.dict.clone(),
+            self.pos_table,
             self.debug,
             analyzed.internal_cost,
         ))
