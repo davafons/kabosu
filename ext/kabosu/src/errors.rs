@@ -84,9 +84,8 @@ fn root_cause(error: &SudachiError) -> &SudachiError {
 }
 
 /// Classifies a failure to load a dictionary. `dict_from_config` says the
-/// system dictionary path was taken from the config file rather than given
-/// explicitly, in which case a dictionary that cannot be loaded is the
-/// config's fault.
+/// dictionary that failed was named by the config file rather than passed in,
+/// in which case a dictionary that cannot be loaded is the config's fault.
 pub(crate) fn dictionary_load_error(error: &SudachiError, dict_from_config: bool) -> Error {
     match root_cause(error) {
         SudachiError::ConfigError(_) => config_error(error),

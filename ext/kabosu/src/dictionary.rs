@@ -1,5 +1,5 @@
 use magnus::value::{Opaque, ReprValue};
-use magnus::{gc, DataTypeFunctions, Error, RArray, RString, Ruby, TypedData, Value};
+use magnus::{gc, DataTypeFunctions, Error, Integer, RArray, RString, Ruby, TypedData, Value};
 use std::mem::size_of;
 use std::path::Path;
 use std::sync::Arc;
@@ -115,14 +115,20 @@ impl RbDictionary {
         system_dict_path: Option<String>,
         user_dicts: Option<Vec<String>>,
     ) -> Result<Self, Error> {
-        let dict_from_config = system_dict_path.is_none();
-        let cfg = build_dictionary_config(
-            config_path,
-            system_dict_path,
-            user_dicts.unwrap_or_default(),
-        )?;
-        let dict = JapaneseDictionary::from_cfg(&cfg)
-            .map_err(|e| dictionary_load_error(&e, dict_from_config))?;
+        let user_dicts = user_dicts.unwrap_or_default();
+        let load = |user_dicts: Vec<String>| -> Result<SudachiResult<JapaneseDictionary>, Error> {
+            let cfg =
+                build_dictionary_config(config_path.clone(), system_dict_path.clone(), user_dicts)?;
+            Ok(JapaneseDictionary::from_cfg(&cfg))
+        };
+        let dict = load(user_dicts.clone())?.map_err(|error| {
+            // The config is to blame only for a dictionary it named itself:
+            // when the system dictionary is its own and the load succeeds
+            // without the user dictionaries passed in, those are at fault.
+            let dict_from_config = system_dict_path.is_none()
+                && (user_dicts.is_empty() || !matches!(load(Vec::new()), Ok(Ok(_))));
+            dictionary_load_error(&error, dict_from_config)
+        })?;
 
         Ok(Self {
             pos_table: PosTable::build(ruby, &dict)?,
@@ -241,10 +247,12 @@ impl RbDictionary {
     pub(crate) fn pos_of(
         ruby: &Ruby,
         rb_self: &Self,
-        pos_id: i64,
+        pos_id: Integer,
     ) -> Result<Option<RArray>, Error> {
         let table = rb_self.pos_table.array(ruby);
-        match usize::try_from(pos_id) {
+        // An id too large for any integer type is, like any other id out of
+        // range, not one this dictionary has.
+        match pos_id.to_usize() {
             Ok(index) if index < table.len() => table.entry(index as isize).map(Some),
             _ => Ok(None),
         }

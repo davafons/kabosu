@@ -89,6 +89,51 @@ class ErrorsTest < Minitest::Test
     end
   end
 
+  # The config names the system dictionary here, but the path that fails was
+  # passed in: that is not the config's fault.
+  def test_a_bad_user_dictionary_next_to_a_config_provided_system_dictionary_is_a_dictionary_error
+    Dir.mktmpdir do |dir|
+      config = File.join(dir, "sudachi.json")
+      File.write(config, JSON.generate(JSON.parse(File.read(Kabosu::Dictionary::DEFAULT_CONFIG_PATH))
+                                           .merge("systemDict" => @system)))
+      not_a_dictionary = File.join(dir, "user.dic")
+      File.write(not_a_dictionary, "not a dictionary")
+
+      ["/nonexistent/user.dic", not_a_dictionary].each do |user_dict|
+        assert_raises(Kabosu::DictionaryError, user_dict) do
+          Kabosu::Dictionary.new(config: config, user_dicts: [user_dict])
+        end
+      end
+      assert_equal %w[東京都], Kabosu::Dictionary.new(config: config).tokenizer.tokenize("東京都").surfaces
+    end
+  end
+
+  # ...and when the config's own dictionary is the broken one, it still is.
+  def test_a_config_with_a_missing_dictionary_is_a_config_error_whatever_else_is_passed
+    Dir.mktmpdir do |dir|
+      config = File.join(dir, "sudachi.json")
+      File.write(config, JSON.generate(JSON.parse(File.read(Kabosu::Dictionary::DEFAULT_CONFIG_PATH))
+                                           .merge("systemDict" => "/nonexistent/system.dic")))
+
+      assert_raises(Kabosu::ConfigError) do
+        Kabosu::Dictionary.new(config: config, user_dicts: ["/nonexistent/user.dic"])
+      end
+    end
+  end
+
+  # ── Out-of-range integers ──
+
+  def test_integers_too_large_for_native_code_are_not_range_errors
+    dict = Kabosu::Dictionary.new(system_dict: @system)
+
+    assert_nil dict.pos_of(10**30)
+    assert_nil dict.pos_of(-(10**30))
+    assert_raises(ArgumentError) { dict.oov_morpheme(10**30, "かぼす") }
+    assert_raises(ArgumentError) { dict.oov_morpheme(-1, "かぼす") }
+    assert_equal %w[東京。 大阪。], Kabosu.split_sentences("東京。大阪。", limit: 2**70)
+    assert_nil dict.lookup("東京")[10**30]
+  end
+
   # ── Tokenizing ──
 
   # sudachi.rs indexes its input with 16-bit offsets: 49,149 bytes at most.

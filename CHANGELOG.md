@@ -21,7 +21,8 @@ return types and edge-case behaviours are different: see **Changed**.
 - **Errors were classified by pattern-matching their message**, which turned a
   missing dictionary under `~/.config/` into a `ConfigError` and
   `Ractor::UnsafeError` into a `DictionaryError`. The extension now raises the
-  right `Kabosu::*Error` itself.
+  right `Kabosu::*Error` itself. Integers too large for native code
+  (`pos_of(10**30)`) no longer raise `RangeError`.
 - **An exception delivered during a call leaked what the call was using.**
   `Timeout`, `Thread#raise` and `Thread#kill` arriving while the GVL was
   released jumped out of the native code without running its cleanup. Calls

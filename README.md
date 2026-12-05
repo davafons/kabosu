@@ -121,7 +121,7 @@ The fourth version number is kabosu's own; this release reworks the binding and 
 | `list.surfaces` returned mutable Strings | Frozen too. |
 | `list.to_s # => "#<Kabosu::MorphemeList…>"` | The surfaces joined by spaces; `inspect` is unchanged. |
 | `Dictionary._new`, `#_create`, `Tokenizer#_tokenize`, `Kabosu::TokenBatch` | Private or gone; they were never public API. |
-| Errors re-raised from `RuntimeError` with a `cause` | Raised directly as the right `Kabosu::*Error`; a missing dictionary is always `DictionaryError`, whatever its path looks like. |
+| Errors re-raised from `RuntimeError` with a `cause` | Raised directly as the right `Kabosu::*Error`; a dictionary passed as `system_dict:` or `user_dicts:` that cannot be loaded is always `DictionaryError`, whatever its path looks like; one named by the config file is `ConfigError`. |
 
 `Dictionary#create` still works; `#tokenizer` is the preferred name.
 
@@ -176,8 +176,8 @@ Text must be valid UTF-8 (or another encoding Ruby can transcode to it). Invalid
 
 | Error | Raised when |
 |---|---|
-| `Kabosu::ConfigError` | a config file is missing, unreadable or invalid |
-| `Kabosu::DictionaryError` | a dictionary cannot be loaded, read or built |
+| `Kabosu::ConfigError` | a config file is missing, unreadable or invalid, or names a dictionary that cannot be loaded |
+| `Kabosu::DictionaryError` | a dictionary passed as `system_dict:` or `user_dicts:` cannot be loaded; a dictionary cannot be read or built |
 | `Kabosu::TokenizationError` | `Tokenizer#tokenize` or `Morpheme#split` fails |
 | `Kabosu::LookupError` | `Dictionary#lookup` or `#lookup_all_entries` fails |
 | `Kabosu::SentenceSplitError` | `Kabosu.split_sentences` fails |

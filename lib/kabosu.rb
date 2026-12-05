@@ -178,6 +178,7 @@ module Kabosu
     #   dict.oov_morpheme(pos_id, "ズィーガンボルト", reading: "ズィーガンボルト")
     def oov_morpheme(pos_id, surface, reading: nil, normalized_form: nil, dictionary_form: nil)
       raise ArgumentError, "pos_id must be an Integer" unless pos_id.is_a?(Integer)
+      raise ArgumentError, "invalid part-of-speech id #{pos_id}" unless pos_id.between?(0, 0xFFFF)
 
       _oov_morpheme(pos_id, Arguments.string(surface, "surface"), reading, normalized_form, dictionary_form)
     end
@@ -313,6 +314,9 @@ module Kabosu
       Arguments.string(text, "text")
       raise ArgumentError, "limit must be an Integer or nil" unless limit.nil? || limit.is_a?(Integer)
       raise ArgumentError, "limit must be greater than 0" if limit && limit < 1
+
+      # No text is this long, and anything larger does not fit a native integer.
+      limit = [limit, 0xFFFF_FFFF].min if limit
 
       Arguments.boolean(ranges, "ranges")
       dictionary = Arguments.path(dictionary, "dictionary") unless dictionary.nil? || dictionary.is_a?(Dictionary)
