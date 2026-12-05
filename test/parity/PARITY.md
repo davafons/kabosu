@@ -103,6 +103,13 @@ accessors (`surfaces`, `readings`, `dictionary_forms`, `normalized_forms`,
 `group_morphemes`, sentence splitting (`Kabosu.split_sentences`), and built-in
 dictionary management (`Kabosu::Dictionary.install/list/path`).
 
+**Known upstream bug.** `Kabosu.split_sentences` with a dictionary checker
+(`with_checker: true` or `dictionary:`) suppresses nearly every boundary in
+sudachi.rs 0.7.0: a one-character dictionary word ending on the boundary (。)
+blocks it whenever text follows. Fixed by sudachi.rs PR #369, unreleased. The
+two tests of the intended behaviour in `test/tokenizer_test.rb` are skipped
+until kabosu moves to a release that has it.
+
 **SudachiPy adds**, with no kabosu equivalent: surface projections
 (`projection=`), the HuggingFace `pre_tokenizer`, and `out=` parameters for
 reusing a `MorphemeList`.

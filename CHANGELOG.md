@@ -32,6 +32,14 @@ return types and edge-case behaviours are different: see **Changed**.
   16,000 characters); it is a single pass now.
 - `Morpheme#inspect` did not escape quotes.
 
+### Known issues
+
+- `Kabosu.split_sentences` with `with_checker: true` or `dictionary:` hardly
+  splits at all. The checker of sudachi.rs 0.7.0 suppresses every boundary
+  whose punctuation mark is a dictionary word (。 is one) unless it ends the
+  text. Fixed upstream by sudachi.rs PR #369, not yet released; kabosu stays
+  on 0.7.0, so leave the checker off. The tests for it are skipped until then.
+
 ### Changed
 
 - `Tokenizer#mode` returns a Symbol (`:a`, `:b`, `:c`), the same value

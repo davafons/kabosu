@@ -32,8 +32,8 @@ class DictionaryTest < Minitest::Test
                                   system_dict: Pathname(@system), user_dicts: [])
 
     assert_equal %w[東京都], dict.tokenizer.tokenize("東京都").surfaces
-    assert_equal "東京。大阪。",
-                 Kabosu.split_sentences("東京。大阪。", with_checker: true, dictionary: Pathname(@system)).join
+    assert_equal %w[東京！ 大阪！],
+                 Kabosu.split_sentences("東京！大阪！", with_checker: true, dictionary: Pathname(@system))
   end
 
   def test_build_user_dict_accepts_pathnames

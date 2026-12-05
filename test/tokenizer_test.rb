@@ -342,16 +342,16 @@ class TokenizerTest < Minitest::Test
 
   def test_split_sentences_returns_array_of_strings
     result = Kabosu.split_sentences("東京都に住んでいる。大阪も好きだ。")
-    assert_instance_of Array, result
-    assert_operator result.size, :>=, 2
-    result.each do |s|
-      assert_instance_of String, s
-    end
+
+    assert_equal %w[東京都に住んでいる。 大阪も好きだ。], result
+    assert_equal %w[行こう！ はい？ うん。], Kabosu.split_sentences("行こう！はい？うん。")
   end
 
   def test_split_sentences_preserves_full_text
-    input = "東京都に住んでいる。大阪も好きだ。"
+    input = "「東京都に住んでいる。」と言った。\n  大阪も好きだ！ そうですか\n"
     result = Kabosu.split_sentences(input)
+
+    assert_operator result.size, :>, 1
     assert_equal input, result.join
   end
 
@@ -372,16 +372,49 @@ class TokenizerTest < Minitest::Test
     assert_equal input, rebuilt
   end
 
+  # `limit` is how many characters ahead sudachi.rs looks for the end of a
+  # sentence. When there is none that close, the rest of the text comes back
+  # as one sentence.
   def test_split_sentences_with_limit
-    input = "これはとても長い文ですそして読点も句点もありません"
-    result = Kabosu.split_sentences(input, limit: 12)
-    assert_equal input, result.join
+    input = "東京都に住んでいる、大阪も好きだ、名古屋にも行きたい。はい"
+
+    assert_equal %w[東京都に住んでいる、大阪も好きだ、名古屋にも行きたい。 はい], Kabosu.split_sentences(input, limit: 30)
+    assert_equal [input], Kabosu.split_sentences(input, limit: 12)
   end
 
+  # ── Sentence splitting with a dictionary checker ──
+  #
+  # The checker is meant to veto a boundary that falls inside a dictionary
+  # word (the 。 of モーニング娘。). In sudachi.rs 0.7.0 it vetoes far more: a
+  # one-character word ending on the boundary blocks it whenever any text
+  # follows, and 。 is such a word. Fixed upstream by sudachi.rs #369, which
+  # is not in a release yet.
+
+  CHECKER_BUG = "sudachi.rs 0.7.0's checker vetoes every boundary whose punctuation is a dictionary word " \
+                "(fixed by sudachi.rs #369, unreleased): unskip with the next sudachi.rs release".freeze
+
   def test_split_sentences_with_checker
-    input = "株式会社テスト。東京都に住んでいる。"
-    result = Kabosu.split_sentences(input, with_checker: true)
-    assert_equal input, result.join
+    skip CHECKER_BUG
+
+    assert_equal %w[株式会社テスト。 東京都に住んでいる。],
+                 Kabosu.split_sentences("株式会社テスト。東京都に住んでいる。", with_checker: true)
+  end
+
+  def test_split_sentences_with_checker_keeps_a_word_whole
+    skip CHECKER_BUG
+
+    assert_equal %w[モーニング娘。が好きだ。 行こう！ はい],
+                 Kabosu.split_sentences("モーニング娘。が好きだ。行こう！はい", dictionary: @dict)
+  end
+
+  # What does work in 0.7.0: the 。 inside モーニング娘。 is not a boundary,
+  # and a mark that is not a dictionary word (！) still is one.
+  def test_split_sentences_with_checker_consults_the_dictionary
+    text = "モーニング娘。が好きだ。行こう！はい"
+
+    assert_equal %w[モーニング娘。 が好きだ。 行こう！ はい], Kabosu.split_sentences(text)
+    assert_equal %w[モーニング娘。が好きだ。行こう！ はい], Kabosu.split_sentences(text, dictionary: @dict)
+    assert_equal %w[モーニング娘。が好きだ。行こう！ はい], Kabosu.split_sentences(text, with_checker: true)
   end
 
   def test_split_sentences_is_safe_across_threads

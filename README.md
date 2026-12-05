@@ -237,8 +237,10 @@ m.split(mode: :a).surfaces
 
 # Sentence splitting
 Kabosu.split_sentences("東京都に住んでいる。大阪も好きだ。", ranges: true)
-Kabosu.split_sentences("長い文...", limit: 12, dictionary: dict)  # never split inside a word
+Kabosu.split_sentences("長い文...", limit: 100)   # look at most 100 characters ahead for a boundary
 ```
+
+`Kabosu.split_sentences` also takes `with_checker: true` or `dictionary: dict`, which consult a dictionary so that a boundary does not fall inside a word such as モーニング娘。. **In sudachi.rs 0.7.0 this is broken**: the checker also suppresses every boundary whose punctuation mark is itself a dictionary word, as 。 is, so most text comes back as one sentence. It is fixed upstream (sudachi.rs PR #369) but not released; leave the checker off until kabosu moves to that release.
 
 Paths may be Strings or Pathnames. `Dictionary#create` is the older name of `#tokenizer` and still works.
 

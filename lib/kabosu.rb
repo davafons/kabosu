@@ -295,10 +295,17 @@ module Kabosu
 
     # Splits text into sentences.
     #
-    # limit::        longest sentence to look for, in bytes.
+    # limit::        how many characters ahead to look for the end of a
+    #                sentence (default 4096). When there is none that close,
+    #                the rest of the text is returned as one sentence.
     # ranges::       return SentenceRange objects (byte offsets plus text).
-    # with_checker:: consult a dictionary so that a boundary never falls inside
-    #                a word.
+    # with_checker:: consult a dictionary so that a boundary does not fall
+    #                inside a word (the 。 of モーニング娘。). Known bug in
+    #                sudachi.rs 0.7.0: this also suppresses every boundary
+    #                whose punctuation mark is a dictionary word, as 。 is,
+    #                unless it ends the text. In practice most text comes back
+    #                unsplit; leave the checker off until sudachi.rs ships the
+    #                fix (its PR #369).
     # dictionary::   that dictionary: a Kabosu::Dictionary, which is reused, or
     #                the path of a system dictionary, which is loaded on every
     #                call (default: Dictionary.path). Implies with_checker.

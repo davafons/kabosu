@@ -15,7 +15,7 @@ struct SentenceChunk {
     sentence: String,
 }
 
-/// The dictionary consulted so that a boundary never falls inside a word.
+/// The dictionary consulted so that a boundary does not fall inside a word.
 enum Checker {
     None,
     /// An already loaded dictionary.

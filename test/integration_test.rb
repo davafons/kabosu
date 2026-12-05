@@ -108,9 +108,13 @@ class IntegrationTest < Minitest::Test
   # ── Sentence splitting with a loaded dictionary ──
 
   def test_split_sentences_accepts_a_dictionary_instead_of_a_path
-    text = "株式会社テスト。東京都に住んでいる。"
+    text = "モーニング娘。が好きだ。行こう！はい"
     by_path = Kabosu.split_sentences(text, with_checker: true, dictionary: Kabosu::Dictionary.path)
 
+    # Not what splitting without a dictionary gives: the 。 of モーニング娘。
+    # is no boundary. (Nor is the next one, which is an upstream bug: see
+    # tokenizer_test.rb.)
+    assert_equal %w[モーニング娘。が好きだ。行こう！ はい], by_path
     assert_equal by_path, Kabosu.split_sentences(text, dictionary: @dict)
     assert_equal by_path, Kabosu.split_sentences(text, with_checker: true, dictionary: @dict)
     assert_equal by_path, Kabosu.split_sentences(text, dictionary: @dict, ranges: true).map(&:text)
