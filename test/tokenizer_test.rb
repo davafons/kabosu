@@ -140,9 +140,20 @@ class TokenizerTest < Minitest::Test
 
   # ── internal_cost ──
 
-  def test_internal_cost_returns_integer
-    @tok_c.tokenize("東京都に住んでいる")
-    assert_kind_of Integer, @tok_c.internal_cost
+  # The path cost belongs to one tokenization result. It used to be readable
+  # from the tokenizer too, where it was whichever thread's call finished last.
+  def test_internal_cost_belongs_to_the_result
+    list = @tok_c.tokenize("東京都に住んでいる")
+
+    assert_kind_of Integer, list.internal_cost
+    assert_equal list.to_a.last.total_cost - list.first.total_cost, list.internal_cost
+    assert_equal 0, @tok_c.tokenize("").internal_cost
+    refute_respond_to @tok_c, :internal_cost
+  end
+
+  def test_only_tokenization_results_have_an_internal_cost
+    assert_nil @dict.lookup("東京都").internal_cost
+    assert_nil @tok_c.tokenize("東京都").first.split(mode: :a).internal_cost
   end
 
   # ── Kabosu.split_sentences ──

@@ -47,7 +47,7 @@ module Kabosu
   MODE_A = :a
   MODE_B = :b
   MODE_C = :c
-  private_constant :TokenBatch if const_defined?(:TokenBatch, false)
+  private_constant :NativeMorphemeList
 
   def self.normalize_mode(mode, param_name: "mode")
     case mode
@@ -179,9 +179,7 @@ module Kabosu
     def tokenize(text)
       raise ArgumentError, "text must be a String" unless text.is_a?(String)
 
-      batch = _tokenize(text)
-      cost = batch.respond_to?(:internal_cost) ? batch.internal_cost : nil
-      MorphemeList.new(batch, internal_cost: cost)
+      MorphemeList.new(_tokenize(text))
     end
   end
 
@@ -192,7 +190,7 @@ module Kabosu
       raise ArgumentError, "add_single must be true or false" unless [true, false].include?(add_single)
 
       mode_str = Kabosu.__send__(:normalize_mode, mode)
-      MorphemeList.new(_split(mode_str, nil, add_single))
+      MorphemeList.new(_split(mode_str, add_single))
     end
   end
 
@@ -243,8 +241,6 @@ module Kabosu
     raise ArgumentError, "text must be a String" unless text.is_a?(String)
     raise ArgumentError, "tokenizer must be a Kabosu::Tokenizer" unless tokenizer.is_a?(Tokenizer)
 
-    batch = tokenizer.__send__(:_tokenize, text)
-    cost = batch.respond_to?(:internal_cost) ? batch.internal_cost : nil
-    MorphemeList.new(batch, internal_cost: cost)
+    tokenizer.tokenize(text)
   end
 end

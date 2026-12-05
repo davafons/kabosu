@@ -1,18 +1,28 @@
 use magnus::value::{Opaque, ReprValue};
-use magnus::{gc, DataTypeFunctions, Error, RArray, Ruby, TypedData, Value};
+use magnus::{gc, DataTypeFunctions, Error, RArray, RString, Ruby, TypedData, Value};
+use std::mem::size_of;
 use std::path::Path;
 use std::sync::Arc;
+use sudachi::analysis::mlist::MorphemeList;
+use sudachi::analysis::node::ResultNode;
+use sudachi::analysis::Node;
 use sudachi::config::{Config, ConfigBuilder};
 use sudachi::dic::dictionary::JapaneseDictionary;
+use sudachi::dic::subset::InfoSubset;
+use sudachi::dic::word_id::WordId;
+use sudachi::dic::DictionaryAccess;
+use sudachi::error::SudachiResult;
+use sudachi::input_text::InputBuffer;
 use sudachi::text_normalizer::TextNormalizer;
 
 use crate::errors::{
     arg_error, config_error, dictionary_error, dictionary_load_error, kabosu_error, lookup_error,
+    panic_message,
 };
-use crate::morpheme::{
-    data_from_single, dictionary_id_of, rb_morpheme_from_data, MorphemeData, PrefixMap,
-};
-use crate::parsing::{parse_mode, parse_subset, parse_user_dicts};
+use crate::morpheme::{Entry, RbMorpheme};
+use crate::morpheme_list::RbMorphemeList;
+use crate::nogvl::without_gvl;
+use crate::parsing::{parse_mode, parse_subset, parse_user_dicts, push_utf8};
 use crate::tokenizer::RbTokenizer;
 
 fn build_dictionary_config(
@@ -74,16 +84,24 @@ impl PosTable {
     }
 }
 
+/// The dictionary handle everything native shares.
+pub(crate) type Dict = Arc<JapaneseDictionary>;
+
 #[derive(TypedData)]
-#[magnus(class = "Kabosu::Dictionary", mark, free_immediately)]
+#[magnus(class = "Kabosu::Dictionary", mark, size, free_immediately)]
 pub(crate) struct RbDictionary {
-    inner: Arc<JapaneseDictionary>,
+    inner: Dict,
     pos_table: PosTable,
 }
 
 impl DataTypeFunctions for RbDictionary {
     fn mark(&self, marker: &gc::Marker) {
         self.pos_table.mark(marker);
+    }
+
+    // The dictionary files themselves are memory-mapped, not allocated.
+    fn size(&self) -> usize {
+        size_of::<Self>() + size_of::<JapaneseDictionary>()
     }
 }
 
@@ -106,88 +124,78 @@ impl RbDictionary {
         })
     }
 
-    // Prefix lookup over the query AFTER the dictionary's input-text plugins,
-    // as sudachi.rs 0.7 does (so ｶﾎﾞｽ and ＡＢＣ find their entries). Each hit's
-    // end is in normalized bytes and is mapped back onto the original text.
-    pub(crate) fn lookup(&self, text: String) -> Result<RArray, Error> {
-        let ruby = Ruby::get().unwrap();
-        let ary = ruby.ary_new();
-        let lexicon = self.inner.lexicon();
+    fn entry(&self, word_id: WordId) -> SudachiResult<RbMorpheme> {
+        let entry = Entry::from_word_id(self.inner.clone(), word_id, InfoSubset::all())?;
+        Ok(RbMorpheme::standalone(entry, self.pos_table))
+    }
 
-        let normalized = TextNormalizer::from_shared_dictionary(self.inner.clone())
-            .normalize(&text)
-            .map_err(lookup_error)?;
-        let prefixes = PrefixMap::new(&self.inner, &text)?;
+    /// Every dictionary entry that is a prefix of `text`, as one list over
+    /// `text`. The query goes through the input-text plugins first, exactly as
+    /// tokenization does (so ｶﾎﾞｽ and ＡＢＣ find their entries), and the
+    /// input buffer maps each hit back onto the original text. One pass,
+    /// linear in the length of the query.
+    pub(crate) fn lookup(&self, text: RString) -> Result<RbMorphemeList, Error> {
+        let dict = &self.inner;
+        let mut input = InputBuffer::new();
+        push_utf8(text, input.reset())?;
+        input.start_build().map_err(lookup_error)?;
+        for plugin in dict.input_text_plugins() {
+            plugin.rewrite(&mut input).map_err(lookup_error)?;
+        }
+        input.build(dict.grammar()).map_err(lookup_error)?;
 
-        for entry in lexicon.lookup(normalized.as_bytes(), 0) {
-            let info = lexicon.get_word_info(entry.word_id).map_err(lookup_error)?;
-            let end_c = prefixes.char_end(0, entry.end);
-            let end = prefixes.byte_boundaries[end_c];
-
-            let data = MorphemeData {
-                surface: text[..end].to_string(),
-                dictionary_form: info.dictionary_form(lexicon).to_string(),
-                normalized_form: info.normalized_form(lexicon).to_string(),
-                reading_form: info.reading_form(lexicon).to_string(),
-                pos_id: info.pos_id(),
-                word_id_raw: entry.word_id.as_raw(),
-                is_oov: entry.word_id.is_oov(),
-                dictionary_id: dictionary_id_of(entry.word_id),
-                is_system: entry.word_id.is_system(),
-                is_user: entry.word_id.is_user(),
-                begin: 0,
-                end,
-                begin_c: 0,
-                end_c,
-                total_cost: 0,
-                head_word_length: info.index_form_length(),
-            };
-            ary.push(rb_morpheme_from_data(
-                data,
-                self.inner.clone(),
-                self.pos_table,
-                false,
-            ))?;
+        let lexicon = dict.lexicon();
+        let mut nodes = Vec::new();
+        for hit in lexicon.lookup(input.current().as_bytes(), 0) {
+            let info = lexicon.get_word_info(hit.word_id).map_err(lookup_error)?;
+            // Both ends fit in 16 bits: the input is capped at 49149 bytes.
+            let end_c = input.ch_idx(hit.end) as u16;
+            let node = Node::new(0, end_c, 0, 0, 0, hit.word_id);
+            nodes.push(ResultNode::new(node, 0, 0, hit.end as u16, info));
         }
 
-        Ok(ary)
+        let list = MorphemeList::from_components(dict.clone(), input, nodes, InfoSubset::all());
+        Ok(RbMorphemeList::new(list, self.pos_table, None))
     }
 
     /// Yields every public lexicon entry (system dictionary first, then each
     /// user dictionary) as a standalone morpheme.
     pub(crate) fn each_entry(ruby: &Ruby, rb_self: &Self) -> Result<Value, Error> {
-        for entry in rb_self.inner.entries() {
-            let single = entry.map_err(dictionary_error)?;
-            let morpheme = rb_morpheme_from_data(
-                data_from_single(&single),
-                rb_self.inner.clone(),
-                rb_self.pos_table,
-                false,
-            );
-            let _: Value = ruby.yield_value(morpheme)?;
+        for word_id in rb_self.inner.lexicon().word_ids() {
+            let entry = word_id
+                .and_then(|word_id| rb_self.entry(word_id))
+                .map_err(dictionary_error)?;
+            let _: Value = ruby.yield_value(entry)?;
         }
         Ok(ruby.qnil().as_value())
     }
 
     /// Every entry whose normalized headword equals the normalized `surface`,
     /// found by scanning the whole lexicon, so entries that are not indexed for
-    /// lookup are found too. Slow on large dictionaries.
-    pub(crate) fn lookup_all_entries(&self, surface: String) -> Result<RArray, Error> {
-        let ruby = Ruby::get().unwrap();
-        let found = self
-            .inner
-            .lookup_all_entries(&surface)
-            .map_err(lookup_error)?;
-        let ary = ruby.ary_new_capa(found.len());
-        for single in &found {
-            ary.push(rb_morpheme_from_data(
-                data_from_single(single),
-                self.inner.clone(),
-                self.pos_table,
-                false,
-            ))?;
+    /// lookup are found too. The scan runs with the GVL released.
+    pub(crate) fn lookup_all_entries(
+        ruby: &Ruby,
+        rb_self: &Self,
+        surface: String,
+    ) -> Result<RArray, Error> {
+        let dict: &JapaneseDictionary = &rb_self.inner;
+        let word_ids = without_gvl(|| -> SudachiResult<Vec<WordId>> {
+            let found = dict.lookup_all_entries_subset(&surface, InfoSubset::HEADWORD)?;
+            Ok(found.iter().map(|entry| entry.word_id()).collect())
+        })
+        .map_err(|panic| {
+            lookup_error(format_args!(
+                "panic while scanning the dictionary: {}",
+                panic_message(&*panic)
+            ))
+        })?
+        .map_err(lookup_error)?;
+
+        let entries = ruby.ary_new_capa(word_ids.len());
+        for word_id in word_ids {
+            entries.push(rb_self.entry(word_id).map_err(lookup_error)?)?;
         }
-        Ok(ary)
+        Ok(entries)
     }
 
     pub(crate) fn oov_morpheme(
@@ -197,24 +205,18 @@ impl RbDictionary {
         reading: Option<String>,
         normalized_form: Option<String>,
         dictionary_form: Option<String>,
-    ) -> Result<crate::morpheme::RbMorpheme, Error> {
+    ) -> Result<RbMorpheme, Error> {
         let invalid_pos = || arg_error(format_args!("invalid part-of-speech id {pos_id}"));
-        let single = self
-            .inner
-            .oov_morpheme_with_forms(
-                u16::try_from(pos_id).map_err(|_| invalid_pos())?,
-                &surface,
-                reading.as_deref().unwrap_or(&surface),
-                normalized_form.as_deref().unwrap_or(&surface),
-                dictionary_form.as_deref().unwrap_or(&surface),
-            )
-            .map_err(|_| invalid_pos())?;
-        Ok(rb_morpheme_from_data(
-            data_from_single(&single),
+        let entry = Entry::oov(
             self.inner.clone(),
-            self.pos_table,
-            false,
-        ))
+            u16::try_from(pos_id).map_err(|_| invalid_pos())?,
+            surface.clone(),
+            reading.unwrap_or_else(|| surface.clone()),
+            normalized_form.unwrap_or_else(|| surface.clone()),
+            dictionary_form.unwrap_or(surface),
+        )
+        .map_err(|_| invalid_pos())?;
+        Ok(RbMorpheme::standalone(entry, self.pos_table))
     }
 
     /// The text after this dictionary's input-text plugins: what tokenization

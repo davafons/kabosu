@@ -1,0 +1,123 @@
+require_relative "test_helper"
+require "kabosu"
+
+class MorphemeTest < Minitest::Test
+  include RequiresDictionary
+
+  STRING_READERS = %i[surface dictionary_form normalized_form reading_form user_data to_s].freeze
+
+  def setup
+    super
+    @dict = Kabosu::Dictionary.new(system_dict: Kabosu::Dictionary.path)
+    @tok = @dict.create
+  end
+
+  # ── Strings ──
+
+  def test_every_string_accessor_returns_a_frozen_string
+    morphemes = @tok.tokenize("東京都に住んでいた").to_a +
+                [@dict.oov_morpheme(0, "ズィーガン"), @dict.lookup("東京都").first, @dict.entries.first]
+
+    morphemes.each do |m|
+      STRING_READERS.each do |reader|
+        value = m.public_send(reader)
+        assert_predicate value, :frozen?, "#{reader} returned a mutable String for #{m.inspect}"
+        assert_equal Encoding::UTF_8, value.encoding
+      end
+    end
+  end
+
+  def test_to_s_is_the_surface
+    m = @tok.tokenize("東京都").first
+
+    assert_equal "東京都", m.to_s
+    assert_equal "東京都に", @tok.tokenize("東京都に").map { "#{_1}" }.join # rubocop:disable Style/RedundantInterpolation
+  end
+
+  def test_inspect_escapes_like_a_string_literal
+    m = @dict.oov_morpheme(0, %(say "hi"\n))
+
+    assert_includes m.inspect, 'surface="say \"hi\"\n"'
+    assert_match(/\A#<Kabosu::Morpheme surface="東京都" pos_id=\d+ reading="トウキョウト" 0\.\.3>\z/,
+                 @tok.tokenize("東京都").first.inspect)
+  end
+
+  # ── Lifetimes ──
+
+  def test_morphemes_outlive_their_list_tokenizer_and_dictionary
+    morphemes = Kabosu::Dictionary.new(system_dict: Kabosu::Dictionary.path)
+                                  .create.tokenize("東京都に住んでいる").to_a
+    parts = morphemes.first.split(mode: :a).to_a
+    lemma = morphemes[2].dictionary_form_morpheme
+
+    3.times { GC.start(full_mark: true, immediate_sweep: true) }
+    GC.compact if GC.respond_to?(:compact)
+
+    assert_equal %w[東京都 に 住ん で いる], morphemes.map(&:surface)
+    assert_equal %w[東京 都], parts.map(&:surface)
+    assert_equal "住む", lemma.surface
+    assert_equal "動詞", lemma.part_of_speech.first
+    assert_equal %w[住ん で], morphemes[2].split(mode: :a).map(&:surface) + [morphemes[3].surface]
+  end
+
+  # ── Split ──
+
+  def test_split_of_an_unsplittable_morpheme
+    m = @tok.tokenize("猫").first
+
+    assert_equal ["猫"], m.split(mode: :a).map(&:surface)
+    same = m.split(mode: :a).first
+    assert_equal [m.begin, m.end, m.word_id], [same.begin, same.end, same.word_id]
+    assert_empty m.split(mode: :a, add_single: false)
+    assert_equal ["猫"], m.split(mode: :c).map(&:surface)
+  end
+
+  def test_split_parts_can_be_split_again
+    tok = @dict.create
+    parts = tok.tokenize("東京都に住んでいる").flat_map { _1.split(mode: :b).to_a }
+    finer = parts.flat_map { _1.split(mode: :a).to_a }
+
+    assert_equal @dict.create(mode: :a).tokenize("東京都に住んでいる").surfaces, finer.map(&:surface)
+  end
+
+  def test_split_of_a_dictionary_entry
+    entry = @dict.lookup_all_entries("東京都").first
+    parts = entry.split(mode: :a)
+
+    assert_kind_of Kabosu::MorphemeList, parts
+    assert_equal %w[東京 都], parts.map(&:surface)
+    assert_equal([[0, 6], [6, 9]], parts.map { [_1.begin, _1.end] })
+    assert_empty entry.split(mode: :c, add_single: false)
+  end
+
+  # ── Lookup ──
+
+  # Used to re-normalize every prefix of the query: 16,000 characters took
+  # over four seconds. It is one pass now.
+  def test_lookup_is_linear_in_the_query
+    query = "東京都に住んでいる" * 1777 # just under the 49,149-byte limit
+
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    found = @dict.lookup(query)
+    elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+
+    assert_equal @dict.lookup("東京都に住んでいる").map(&:surface), found.map(&:surface)
+    assert_operator elapsed, :<, 0.5, "lookup of #{query.size} characters took #{elapsed.round(2)}s"
+  end
+
+  def test_lookup_maps_hits_back_onto_the_original_text
+    found = @dict.lookup("ｺﾝﾋﾟｭｰﾀｰｳｲﾙｽ")
+
+    assert_includes found.map(&:surface), "ｺﾝﾋﾟｭｰﾀｰ"
+    found.each do |m|
+      assert_equal [0, 0], [m.begin, m.begin_c]
+      assert_equal [m.surface.bytesize, m.surface.size], [m.end, m.end_c]
+      assert "ｺﾝﾋﾟｭｰﾀｰｳｲﾙｽ".start_with?(m.surface)
+    end
+  end
+
+  def test_lookup_of_nothing_is_empty
+    assert_empty @dict.lookup("")
+    assert_empty @dict.lookup("\u{E000}") # private use: in no dictionary
+  end
+end

@@ -1,4 +1,4 @@
-use magnus::{prelude::*, Error, RArray, Ruby, Symbol, Value};
+use magnus::{prelude::*, Error, RArray, RString, Ruby, Symbol, Value};
 use sudachi::analysis::Mode;
 use sudachi::dic::subset::InfoSubset;
 
@@ -139,4 +139,16 @@ pub(crate) fn parse_user_dicts(value: Option<Value>) -> Result<Vec<String>, Erro
     }
 
     Ok(user_dicts)
+}
+
+/// Appends a Ruby String to `out` as UTF-8: copied as is when it already is
+/// valid UTF-8, transcoded when it is in another encoding. Invalid bytes and
+/// binary Strings raise `EncodingError`.
+pub(crate) fn push_utf8(text: RString, out: &mut String) -> Result<(), Error> {
+    // SAFETY: the borrowed &str is copied before any Ruby code can run.
+    match unsafe { text.test_as_str() } {
+        Some(utf8) => out.push_str(utf8),
+        None => out.push_str(&text.to_string()?),
+    }
+    Ok(())
 }

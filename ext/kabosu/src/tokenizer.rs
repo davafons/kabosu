@@ -1,21 +1,23 @@
-use magnus::{gc, DataTypeFunctions, Error, RArray, Ruby, TypedData};
-use std::cell::Cell;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use magnus::{gc, DataTypeFunctions, Error, RArray, RString, Ruby, TypedData};
+use std::mem::size_of;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use sudachi::analysis::mlist::MorphemeList;
 use sudachi::analysis::stateful_tokenizer::StatefulTokenizer;
 use sudachi::analysis::Mode;
-use sudachi::dic::dictionary::JapaneseDictionary;
 use sudachi::dic::subset::InfoSubset;
-use sudachi::error::SudachiResult;
-use sudachi::prelude::MorphemeList;
 
-use crate::dictionary::PosTable;
+use crate::dictionary::{Dict, PosTable};
 use crate::errors::{panic_message, tokenization_error};
-use crate::morpheme::{build_morpheme_data, MorphemeData};
+use crate::morpheme_list::RbMorphemeList;
 use crate::nogvl::{report_native_memory, without_gvl};
-use crate::parsing::subset_to_array;
-use crate::token_batch::RbTokenBatch;
+use crate::parsing::{push_utf8, subset_to_array};
 
-type Analyzer = StatefulTokenizer<Arc<JapaneseDictionary>>;
+type Analyzer = StatefulTokenizer<Dict>;
+
+/// What one analyzer is reported to the GC as. Its lattice and buffers grow
+/// with the longest input it has seen and are private to sudachi.rs, so this
+/// is the measured footprint after a few ordinary sentences, not an exact size.
+const ANALYZER_BYTES: usize = 64 * 1024;
 
 /// Idle analyzers owned by one `Kabosu::Tokenizer`. A call checks one out,
 /// analyzes with the GVL released and checks it back in, so threads sharing a
@@ -25,20 +27,14 @@ type Analyzer = StatefulTokenizer<Arc<JapaneseDictionary>>;
 /// The lock is only ever taken while holding the GVL. That keeps it
 /// uncontended and means no thread can be inside it across a `fork`.
 struct AnalyzerPool {
-    dict: Arc<JapaneseDictionary>,
+    dict: Dict,
     mode: Mode,
+    subset: InfoSubset,
+    debug: bool,
     idle: Mutex<Vec<Analyzer>>,
 }
 
 impl AnalyzerPool {
-    fn new(dict: Arc<JapaneseDictionary>, mode: Mode) -> Self {
-        Self {
-            dict,
-            mode,
-            idle: Mutex::new(Vec::new()),
-        }
-    }
-
     fn idle(&self) -> MutexGuard<'_, Vec<Analyzer>> {
         self.idle.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -46,8 +42,10 @@ impl AnalyzerPool {
     fn check_out(&self) -> Analyzer {
         let pooled = self.idle().pop();
         pooled.unwrap_or_else(|| {
-            report_native_memory(ANALYZER_BYTES);
-            StatefulTokenizer::new(self.dict.clone(), self.mode)
+            report_native_memory(ANALYZER_BYTES as isize);
+            let mut analyzer = StatefulTokenizer::create(self.dict.clone(), self.debug, self.mode);
+            analyzer.set_subset(self.subset);
+            analyzer
         })
     }
 
@@ -58,145 +56,99 @@ impl AnalyzerPool {
     /// Drops an analyzer that must not be reused.
     fn discard(&self, analyzer: Analyzer) {
         drop(analyzer);
-        report_native_memory(-ANALYZER_BYTES);
+        report_native_memory(-(ANALYZER_BYTES as isize));
+    }
+
+    fn native_bytes(&self) -> usize {
+        self.idle().len() * ANALYZER_BYTES
     }
 }
 
 impl Drop for AnalyzerPool {
     fn drop(&mut self) {
-        report_native_memory(-ANALYZER_BYTES * self.idle().len() as isize);
+        report_native_memory(-(self.native_bytes() as isize));
     }
-}
-
-/// What one analyzer is reported to the GC as. Its lattice and buffers grow
-/// with the longest input it has seen and are private to sudachi.rs, so this
-/// is the measured footprint after a few ordinary sentences, not an exact size.
-const ANALYZER_BYTES: isize = 64 * 1024;
-
-struct AnalyzeOutput {
-    morphemes: Vec<MorphemeData>,
-    internal_cost: i32,
-}
-
-fn analyze_text(
-    tokenizer: &mut Analyzer,
-    dict: &Arc<JapaneseDictionary>,
-    subset: InfoSubset,
-    debug: bool,
-    text: &str,
-) -> SudachiResult<AnalyzeOutput> {
-    tokenizer.set_debug(debug);
-    tokenizer.set_subset(subset);
-    tokenizer.reset().push_str(text);
-    tokenizer.do_tokenize()?;
-
-    let mut mlist = MorphemeList::empty(dict.clone());
-    mlist.collect_results(tokenizer)?;
-
-    let mut morphemes = Vec::with_capacity(mlist.len());
-    for i in 0..mlist.len() {
-        morphemes.push(build_morpheme_data(&mlist.get(i)));
-    }
-
-    Ok(AnalyzeOutput {
-        morphemes,
-        internal_cost: mlist.get_internal_cost(),
-    })
-}
-
-fn assert_send_sync<T: Send + Sync>() {}
-
-fn assert_thread_safety() {
-    assert_send_sync::<Arc<JapaneseDictionary>>();
-    assert_send_sync::<AnalyzerPool>();
 }
 
 #[derive(TypedData)]
-#[magnus(class = "Kabosu::Tokenizer", mark, free_immediately)]
+#[magnus(class = "Kabosu::Tokenizer", mark, size, free_immediately)]
 pub(crate) struct RbTokenizer {
     pool: AnalyzerPool,
     pos_table: PosTable,
-    mode: Mode,
-    debug: bool,
-    subset: InfoSubset,
-    last_internal_cost: Cell<i32>,
 }
 
 impl DataTypeFunctions for RbTokenizer {
     fn mark(&self, marker: &gc::Marker) {
         self.pos_table.mark(marker);
     }
+
+    fn size(&self) -> usize {
+        size_of::<Self>() + self.pool.native_bytes()
+    }
 }
 
 impl RbTokenizer {
     pub(crate) fn new(
-        dict: Arc<JapaneseDictionary>,
+        dict: Dict,
         pos_table: PosTable,
         mode: Mode,
         subset: InfoSubset,
         debug: bool,
     ) -> Self {
-        assert_thread_safety();
-
         Self {
-            pool: AnalyzerPool::new(dict, mode),
+            pool: AnalyzerPool {
+                dict,
+                mode,
+                subset,
+                debug,
+                idle: Mutex::new(Vec::new()),
+            },
             pos_table,
-            mode,
-            debug,
-            subset,
-            last_internal_cost: Cell::new(0),
         }
     }
 
-    fn analyze(&self, text: String) -> Result<AnalyzeOutput, Error> {
+    /// Safe to call from any number of Ruby threads at once: each call works on
+    /// its own analyzer, and only the analysis itself runs without the GVL.
+    pub(crate) fn tokenize(&self, text: RString) -> Result<RbMorphemeList, Error> {
         let mut analyzer = self.pool.check_out();
-        let (dict, subset, debug) = (&self.pool.dict, self.subset, self.debug);
-        let outcome = without_gvl(|| analyze_text(&mut analyzer, dict, subset, debug, &text));
+        if let Err(error) = push_utf8(text, analyzer.reset()) {
+            self.pool.check_in(analyzer);
+            return Err(error);
+        }
 
-        match outcome {
-            Ok(result) => {
-                self.pool.check_in(analyzer);
-                let output = result.map_err(tokenization_error)?;
-                self.last_internal_cost.set(output.internal_cost);
-                Ok(output)
-            }
+        // The text has been copied into the analyzer, so nothing in here
+        // refers to a Ruby object.
+        let analyzed = match without_gvl(|| analyzer.do_tokenize()) {
+            Ok(analyzed) => analyzed,
             // An analyzer that panicked mid-analysis is in an unknown state:
             // drop it rather than hand it to the next call.
             Err(panic) => {
                 self.pool.discard(analyzer);
-                Err(tokenization_error(format_args!(
+                return Err(tokenization_error(format_args!(
                     "panic during tokenization: {}",
                     panic_message(&*panic)
-                )))
+                )));
             }
-        }
-    }
+        };
 
-    pub(crate) fn tokenize(&self, text: String) -> Result<RbTokenBatch, Error> {
-        let analyzed = self.analyze(text)?;
-        Ok(RbTokenBatch::new(
-            analyzed.morphemes,
-            self.pool.dict.clone(),
-            self.pos_table,
-            self.debug,
-            analyzed.internal_cost,
-        ))
+        let mut list = MorphemeList::empty(self.pool.dict.clone());
+        let collected = analyzed.and_then(|()| list.collect_results(&mut analyzer));
+        self.pool.check_in(analyzer);
+        collected.map_err(tokenization_error)?;
+
+        let path_cost = list.get_internal_cost();
+        Ok(RbMorphemeList::new(list, self.pos_table, Some(path_cost)))
     }
 
     pub(crate) fn mode(&self) -> String {
-        self.mode.to_string()
+        self.pool.mode.to_string()
     }
 
-    pub(crate) fn fields(&self) -> Result<RArray, Error> {
-        let ruby = Ruby::get().unwrap();
-        subset_to_array(&ruby, self.subset)
+    pub(crate) fn fields(ruby: &Ruby, rb_self: &Self) -> Result<RArray, Error> {
+        subset_to_array(ruby, rb_self.pool.subset)
     }
 
     pub(crate) fn is_debug(&self) -> bool {
-        self.debug
-    }
-
-    pub(crate) fn internal_cost(&self) -> i32 {
-        self.last_internal_cost.get()
+        self.pool.debug
     }
 }

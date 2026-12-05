@@ -110,3 +110,10 @@ pub(crate) fn panic_message(payload: &(dyn std::any::Any + Send)) -> &str {
         "unknown panic"
     }
 }
+
+/// Runs `func`, turning a panic into an error message instead of letting
+/// magnus raise it as an unrescuable `fatal`.
+pub(crate) fn catch_panic<T>(doing: &str, func: impl FnOnce() -> T) -> Result<T, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(func))
+        .map_err(|panic| format!("panic while {doing}: {}", panic_message(&*panic)))
+}

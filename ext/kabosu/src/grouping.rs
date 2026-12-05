@@ -1,115 +1,73 @@
-use magnus::{Error, RArray, Ruby};
-use std::sync::Arc;
-use sudachi::dic::dictionary::JapaneseDictionary;
+use std::ops::Range;
 
-use crate::dictionary::PosTable;
-use crate::morpheme::{rb_morpheme_from_data, MorphemeData};
+use sudachi::analysis::morpheme::Morpheme;
 
-/// Group raw `MorphemeData` into jpdb-style chips.
-pub(crate) fn group_morphemes_rust(
-    morphemes: &[MorphemeData],
-    dict: &Arc<JapaneseDictionary>,
-    pos_table: PosTable,
-    debug: bool,
-) -> Result<RArray, Error> {
-    let ruby = Ruby::get().unwrap();
-    let mut groups: Vec<Vec<MorphemeData>> = Vec::with_capacity(morphemes.len());
+use crate::dictionary::Dict;
+use crate::morpheme_list::Analysis;
 
-    for m in morphemes {
-        if let Some(last_group) = groups.last_mut() {
-            let head = &last_group[0];
-            let prev = last_group.last().unwrap();
-            if is_content_word(head.pos_id, dict) && extends_group(m, prev, dict) {
-                last_group.push(m.clone());
+/// Groups a list into jpdb-style chips: a content word plus the inflectional
+/// suffixes and auxiliaries that cling to it. Returns the index range of each
+/// group; together the ranges cover the list in order.
+pub(crate) fn group_ranges(list: &Analysis) -> Vec<Range<usize>> {
+    let mut groups: Vec<Range<usize>> = Vec::with_capacity(list.len());
+
+    for index in 0..list.len() {
+        if let Some(group) = groups.last_mut() {
+            let head = list.get(group.start);
+            let prev = list.get(index - 1);
+            if is_content_word(&head) && extends_group(&list.get(index), &prev) {
+                group.end = index + 1;
                 continue;
             }
         }
-        groups.push(vec![m.clone()]);
+        groups.push(index..index + 1);
     }
 
-    let result = ruby.ary_new();
-    for group in groups {
-        let group_ary = ruby.ary_new();
-        for data in group {
-            group_ary.push(rb_morpheme_from_data(data, dict.clone(), pos_table, debug))?;
-        }
-        result.push(group_ary)?;
-    }
-    Ok(result)
+    groups
 }
 
-// POS helpers
+fn pos<'a>(m: &'a Morpheme<'_, Dict>, level: usize) -> Option<&'a str> {
+    m.part_of_speech().get(level).map(String::as_str)
+}
 
-fn is_content_word(pos_id: u16, dict: &JapaneseDictionary) -> bool {
+fn is_content_word(m: &Morpheme<'_, Dict>) -> bool {
     !matches!(
-        dict.grammar()
-            .pos_components(pos_id)
-            .first()
-            .map(|s| s.as_str()),
-        Some("助詞") | Some("助動詞") | Some("補助記号") | Some("記号") | Some("空白")
+        pos(m, 0),
+        Some("助詞" | "助動詞" | "補助記号" | "記号" | "空白")
     )
 }
 
-fn extends_group(m: &MorphemeData, prev: &MorphemeData, dict: &JapaneseDictionary) -> bool {
-    let comps = dict.grammar().pos_components(m.pos_id);
-    let pos0 = comps.first().map(|s| s.as_str());
-    let pos1 = comps.get(1).map(|s| s.as_str());
-
-    match pos0 {
+fn extends_group(m: &Morpheme<'_, Dict>, prev: &Morpheme<'_, Dict>) -> bool {
+    match pos(m, 0) {
         Some("助動詞") => true,
         Some("助詞") => {
-            if is_clause_boundary(m.surface.as_str(), m.pos_id, dict) {
+            if is_clause_boundary(m) {
                 return false;
             }
-            if pos1 == Some("接続助詞") {
-                return true;
+            match pos(m, 1) {
+                Some("接続助詞") => true,
+                // 副助詞 clings to a preceding verb/adjective (e.g. たり/だり)
+                Some("副助詞") => matches!(pos(prev, 0), Some("動詞" | "形容詞" | "形状詞")),
+                _ => false,
             }
-            // 副助詞 clings to preceding verb/adjective (e.g. たり/だり)
-            if pos1 == Some("副助詞") && is_verb_adj_adv(prev.pos_id, dict) {
-                return true;
-            }
-            false
         }
+        // te-form auxiliary chain: て/で + いる/ある/くる/etc. Compound verbs
+        // (V+V) are deliberately left apart: the caller looks those up itself.
         Some("動詞") => {
-            if pos1 != Some("非自立可能") {
-                return false;
-            }
-            // te-form auxiliary chain: て/で + いる/ある/くる/etc.
-            let prev_pos0 = dict
-                .grammar()
-                .pos_components(prev.pos_id)
-                .first()
-                .map(|s| s.as_str());
-            if prev_pos0 == Some("助詞") && (prev.surface == "て" || prev.surface == "で") {
-                return true;
-            }
-            // compound verb (V+V) intentionally skipped — caller handles DB lookup
-            false
+            pos(m, 1) == Some("非自立可能")
+                && pos(prev, 0) == Some("助詞")
+                && matches!(&*prev.surface(), "て" | "で")
         }
         _ => false,
     }
 }
 
-fn is_clause_boundary(surface: &str, pos_id: u16, dict: &JapaneseDictionary) -> bool {
-    let comps = dict.grammar().pos_components(pos_id);
-    let pos0 = comps.first().map(|s| s.as_str());
-    let pos1 = comps.get(1).map(|s| s.as_str());
-
-    if pos0 == Some("助詞") {
-        if is_clause_boundary_particle(surface) {
-            return true;
-        }
-        // contrastive が (接続助詞) is a boundary, unlike subject が (格助詞)
-        if pos1 == Some("接続助詞") && surface == "が" {
-            return true;
-        }
-    }
-    false
-}
-
-fn is_clause_boundary_particle(surface: &str) -> bool {
+/// Whether a particle starts a new clause rather than attaching to the word
+/// before it.
+fn is_clause_boundary(particle: &Morpheme<'_, Dict>) -> bool {
+    let surface = particle.surface();
     matches!(
-        surface,
+        &*surface,
         "ながら"
             | "たら"
             | "ば"
@@ -126,14 +84,6 @@ fn is_clause_boundary_particle(surface: &str) -> bool {
             | "かどうか"
             | "とも"
     )
-}
-
-fn is_verb_adj_adv(pos_id: u16, dict: &JapaneseDictionary) -> bool {
-    matches!(
-        dict.grammar()
-            .pos_components(pos_id)
-            .first()
-            .map(|s| s.as_str()),
-        Some("動詞") | Some("形容詞") | Some("形状詞")
-    )
+    // contrastive が (接続助詞) is a boundary, unlike subject が (格助詞)
+        || (pos(particle, 1) == Some("接続助詞") && &*surface == "が")
 }

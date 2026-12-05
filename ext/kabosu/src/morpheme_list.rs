@@ -1,0 +1,126 @@
+use magnus::typed_data::Obj;
+use magnus::{gc, DataTypeFunctions, Error, RArray, Ruby, TypedData};
+use std::mem::size_of;
+use sudachi::analysis::mlist::MorphemeList;
+use sudachi::analysis::node::ResultNode;
+
+use crate::dictionary::{Dict, PosTable};
+use crate::grouping::group_ranges;
+use crate::morpheme::RbMorpheme;
+use crate::nogvl::report_native_memory;
+
+/// sudachi.rs's own result type: the analyzed text plus one node per morpheme.
+pub(crate) type Analysis = MorphemeList<Dict>;
+
+/// One analysis result (a tokenized text, a lookup, a split), kept exactly as
+/// sudachi.rs produced it. Morphemes are `(list, index)` handles into it, so
+/// nothing is copied per morpheme and a field costs nothing until it is asked
+/// for. SudachiPy has the same shape.
+#[derive(TypedData)]
+#[magnus(class = "Kabosu::NativeMorphemeList", mark, size, free_immediately)]
+pub(crate) struct RbMorphemeList {
+    list: Analysis,
+    pos_table: PosTable,
+    /// The lattice path cost, for lists that are a tokenization result.
+    path_cost: Option<i32>,
+    reported_bytes: isize,
+}
+
+// SAFETY: `MorphemeList` shares its input buffer through an `Rc`, which is not
+// thread-safe on its own. Every access to this struct, including its drop
+// during GC sweeping, happens while holding the GVL, so the `Rc` is never
+// touched by two threads at once. It must never be handed to code that runs
+// with the GVL released.
+unsafe impl Send for RbMorphemeList {}
+
+impl DataTypeFunctions for RbMorphemeList {
+    fn mark(&self, marker: &gc::Marker) {
+        self.pos_table.mark(marker);
+    }
+
+    fn size(&self) -> usize {
+        size_of::<Self>() + self.native_bytes()
+    }
+}
+
+impl Drop for RbMorphemeList {
+    fn drop(&mut self) {
+        report_native_memory(-self.reported_bytes);
+    }
+}
+
+/// Bytes an `InputBuffer` holds per byte of text: the original and normalized
+/// copies plus their byte and character index tables.
+const INPUT_BYTES_PER_TEXT_BYTE: usize = 40;
+
+impl RbMorphemeList {
+    /// Wraps an analysis that owns its input (a tokenization or a lookup).
+    pub(crate) fn new(list: Analysis, pos_table: PosTable, path_cost: Option<i32>) -> Self {
+        let mut this = Self {
+            list,
+            pos_table,
+            path_cost,
+            reported_bytes: 0,
+        };
+        this.reported_bytes = this.native_bytes() as isize;
+        report_native_memory(this.reported_bytes);
+        this
+    }
+
+    /// Wraps a list that shares its input with the list it was split from.
+    pub(crate) fn sharing_input(list: Analysis, pos_table: PosTable) -> Self {
+        Self {
+            list,
+            pos_table,
+            path_cost: None,
+            reported_bytes: 0,
+        }
+    }
+
+    fn native_bytes(&self) -> usize {
+        self.list.len() * size_of::<ResultNode>()
+            + self.list.surface().len() * INPUT_BYTES_PER_TEXT_BYTE
+    }
+
+    pub(crate) fn analysis(&self) -> &Analysis {
+        &self.list
+    }
+
+    pub(crate) fn pos_table(&self) -> PosTable {
+        self.pos_table
+    }
+
+    pub(crate) fn size(&self) -> usize {
+        self.list.len()
+    }
+
+    pub(crate) fn internal_cost(&self) -> Option<i32> {
+        self.path_cost
+    }
+
+    pub(crate) fn morpheme_at(rb_self: Obj<Self>, index: usize) -> Option<RbMorpheme> {
+        (index < rb_self.list.len()).then(|| RbMorpheme::listed(rb_self, index))
+    }
+
+    pub(crate) fn surfaces(ruby: &Ruby, rb_self: &Self) -> Result<RArray, Error> {
+        let surfaces = ruby.ary_new_capa(rb_self.list.len());
+        for morpheme in rb_self.list.iter() {
+            surfaces.push(ruby.str_new(&morpheme.surface()))?;
+        }
+        Ok(surfaces)
+    }
+
+    /// jpdb-style grouping: an Array of Arrays of `Kabosu::Morpheme`.
+    pub(crate) fn group_morphemes(ruby: &Ruby, rb_self: Obj<Self>) -> Result<RArray, Error> {
+        let ranges = group_ranges(&rb_self.list);
+        let groups = ruby.ary_new_capa(ranges.len());
+        for range in ranges {
+            let group = ruby.ary_new_capa(range.len());
+            for index in range {
+                group.push(RbMorpheme::listed(rb_self, index))?;
+            }
+            groups.push(group)?;
+        }
+        Ok(groups)
+    }
+}

@@ -7,10 +7,10 @@ mod dictionary;
 mod errors;
 mod grouping;
 mod morpheme;
+mod morpheme_list;
 mod nogvl;
 mod parsing;
 mod splitter;
-mod token_batch;
 mod tokenizer;
 mod user_dict;
 
@@ -18,8 +18,9 @@ use magnus::{function, method, Error, Module, Object, Ruby};
 
 use dictionary::RbDictionary;
 use morpheme::RbMorpheme;
+use morpheme_list::RbMorphemeList;
 use splitter::{split_sentences, split_sentences_with_ranges};
-use token_batch::RbTokenBatch;
+
 use tokenizer::RbTokenizer;
 
 #[magnus::init]
@@ -49,13 +50,17 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     dict_class.define_method("_oov_morpheme", method!(RbDictionary::oov_morpheme, 5))?;
     dict_class.define_method("normalize", method!(RbDictionary::normalize, 1))?;
 
-    // Kabosu::TokenBatch (internal lazy token container)
-    let batch_class = module.define_class("TokenBatch", ruby.class_object())?;
-    batch_class.define_method("size", method!(RbTokenBatch::size, 0))?;
-    batch_class.define_method("internal_cost", method!(RbTokenBatch::internal_cost, 0))?;
-    batch_class.define_method("morpheme_at", method!(RbTokenBatch::morpheme_at, 1))?;
-    batch_class.define_method("surfaces", method!(RbTokenBatch::surfaces, 0))?;
-    batch_class.define_method("group_morphemes", method!(RbTokenBatch::group_morphemes, 0))?;
+    // Kabosu::NativeMorphemeList: one analysis result, wrapped by the Ruby
+    // Kabosu::MorphemeList.
+    let list_class = module.define_class("NativeMorphemeList", ruby.class_object())?;
+    list_class.define_method("size", method!(RbMorphemeList::size, 0))?;
+    list_class.define_method("internal_cost", method!(RbMorphemeList::internal_cost, 0))?;
+    list_class.define_method("morpheme_at", method!(RbMorphemeList::morpheme_at, 1))?;
+    list_class.define_method("surfaces", method!(RbMorphemeList::surfaces, 0))?;
+    list_class.define_method(
+        "group_morphemes",
+        method!(RbMorphemeList::group_morphemes, 0),
+    )?;
 
     // Kabosu::Tokenizer
     let tok_class = module.define_class("Tokenizer", ruby.class_object())?;
@@ -63,7 +68,6 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     tok_class.define_method("mode", method!(RbTokenizer::mode, 0))?;
     tok_class.define_method("fields", method!(RbTokenizer::fields, 0))?;
     tok_class.define_method("debug?", method!(RbTokenizer::is_debug, 0))?;
-    tok_class.define_method("internal_cost", method!(RbTokenizer::internal_cost, 0))?;
 
     // Kabosu::Morpheme
     let morph_class = module.define_class("Morpheme", ruby.class_object())?;
@@ -108,9 +112,9 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     morph_class.define_method("total_cost", method!(RbMorpheme::total_cost, 0))?;
     morph_class.define_method("system?", method!(RbMorpheme::is_system, 0))?;
     morph_class.define_method("user?", method!(RbMorpheme::is_user, 0))?;
-    morph_class.define_method("split", method!(RbMorpheme::split, 3))?;
+    morph_class.define_method("split", method!(RbMorpheme::split, 2))?;
     morph_class.define_method("inspect", method!(RbMorpheme::inspect, 0))?;
-    morph_class.define_method("to_s", method!(RbMorpheme::to_s, 0))?;
+    morph_class.define_method("to_s", method!(RbMorpheme::surface, 0))?;
 
     Ok(())
 }
