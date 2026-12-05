@@ -115,29 +115,6 @@ pub(crate) fn subset_to_array(ruby: &Ruby, subset: InfoSubset) -> Result<RArray,
     Ok(names)
 }
 
-pub(crate) fn parse_user_dicts(value: Option<Value>) -> Result<Vec<String>, Error> {
-    let Some(value) = value else {
-        return Ok(Vec::new());
-    };
-
-    if value.is_nil() {
-        return Ok(Vec::new());
-    }
-
-    let ary = RArray::try_convert(value)
-        .map_err(|_| arg_error("user_dicts must be an Array (of String) or nil"))?;
-
-    let mut user_dicts = Vec::with_capacity(ary.len());
-    // SAFETY: we only read the array values while it is live on this stack frame.
-    for &raw in unsafe { ary.as_slice() } {
-        let path = String::try_convert(raw)
-            .map_err(|_| arg_error("user_dicts must contain only String values"))?;
-        user_dicts.push(path);
-    }
-
-    Ok(user_dicts)
-}
-
 /// Appends a Ruby String to `out` as UTF-8: copied as is when it already is
 /// valid UTF-8, transcoded when it is in another encoding. Invalid bytes and
 /// binary Strings raise `EncodingError`.

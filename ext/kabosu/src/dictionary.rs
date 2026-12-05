@@ -22,7 +22,7 @@ use crate::errors::{
 use crate::morpheme::{Entry, RbMorpheme};
 use crate::morpheme_list::RbMorphemeList;
 use crate::nogvl::without_gvl;
-use crate::parsing::{parse_mode, parse_subset, parse_user_dicts, push_utf8};
+use crate::parsing::{parse_mode, parse_subset, push_utf8};
 use crate::tokenizer::RbTokenizer;
 
 fn build_dictionary_config(
@@ -114,11 +114,14 @@ impl RbDictionary {
         ruby: &Ruby,
         config_path: Option<String>,
         system_dict_path: Option<String>,
-        user_dicts_value: Option<Value>,
+        user_dicts: Option<Vec<String>>,
     ) -> Result<Self, Error> {
-        let user_dicts = parse_user_dicts(user_dicts_value)?;
         let dict_from_config = system_dict_path.is_none();
-        let cfg = build_dictionary_config(config_path, system_dict_path, user_dicts)?;
+        let cfg = build_dictionary_config(
+            config_path,
+            system_dict_path,
+            user_dicts.unwrap_or_default(),
+        )?;
         let dict = JapaneseDictionary::from_cfg(&cfg)
             .map_err(|e| dictionary_load_error(&e, dict_from_config))?;
 

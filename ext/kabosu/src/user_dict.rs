@@ -1,7 +1,7 @@
 use std::fs::File;
 use std::io::{BufWriter, Write};
 
-use magnus::{Error, RArray, TryConvert, Value};
+use magnus::Error;
 use memmap2::Mmap;
 use sudachi::dic::binary_loader::LoadedDictionary;
 use sudachi::dic::build::DictBuilder;
@@ -12,16 +12,11 @@ use crate::errors::{arg_error, dictionary_error};
 /// same way `sudachi ubuild` does. The result only loads alongside that exact
 /// system dictionary: sudachi.rs 0.7 records which one it was built with.
 pub(crate) fn build_user_dict(
-    inputs: Value,
+    inputs: Vec<String>,
     system_dict: String,
     output: String,
     description: Option<String>,
 ) -> Result<(), Error> {
-    let inputs: Vec<String> = match RArray::from_value(inputs) {
-        Some(ary) => ary.to_vec()?,
-        None => vec![String::try_convert(inputs)
-            .map_err(|_| arg_error("inputs must be a String or an Array of String"))?],
-    };
     if inputs.is_empty() {
         return Err(arg_error("inputs must name at least one CSV file"));
     }
