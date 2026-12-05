@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+#
+# Profile one benchmark cell of kabosu.
+#
+#   bench/profile                              # sentences:C:tokenize for 15 s
+#   bench/profile sentences:C:surface 30       # corpus:mode:workload, seconds
+#   bench/profile sentences:shared:tokenize:8  # corpus:scenario:workload:threads
+#
+# Three-part cells are those of bench_tokenize.rb (corpus sentences|chunks,
+# mode A|B|C, workload tokenize|surface|fields5|surfaces_bulk); four-part cells
+# those of bench_multithread.rb (scenario shared|per_thread).
+#
+# Environment:
+#   KABOSU_LIB        lib/ of the build to profile. Build it with symbols, without
+#                     touching the repo:  CARGO_PROFILE_RELEASE_DEBUG=true rake compile
+#   PROFILE_DIR       where profiles are written (default bench/profiles)
+#   PROFILE_LABEL     prefix for the output file names (default "profile")
+#
+# Output, per cell, in PROFILE_DIR:
+#   LABEL-CELL.json.gz (+ .json.syms.json)   samply profile, open with `samply load`
+#   LABEL-CELL.folded, .threads.folded       folded stacks (on-CPU; per thread)
+#   LABEL-CELL.svg                           flamegraph, when inferno-flamegraph is installed
+#   LABEL-CELL.txt                           the text breakdown also printed here
+#
+# Needs samply (cargo install samply); on Linux also kernel.perf_event_paranoid
+# at 1 or lower (sudo sysctl kernel.perf_event_paranoid=1). Inlined frames are
+# expanded with llvm-addr2line or addr2line when one is installed.
+#
+set -euo pipefail
+
+BENCH_DIR="$(cd "$(dirname "$0")" && pwd)"
+CELL="${1:-sentences:C:tokenize}"
+SECONDS_TO_RUN="${2:-15}"
+OUT_DIR="${PROFILE_DIR:-$BENCH_DIR/profiles}"
+OUT="$OUT_DIR/${PROFILE_LABEL:-profile}-${CELL//:/-}"
+mkdir -p "$OUT_DIR"
+
+case "$CELL" in
+  *:*:*:*) SCRIPT="$BENCH_DIR/bench_multithread.rb" ;;
+  *) SCRIPT="$BENCH_DIR/bench_tokenize.rb" ;;
+esac
+
+command -v samply >/dev/null || { echo "samply not found: cargo install samply" >&2; exit 1; }
+if [ -r /proc/sys/kernel/perf_event_paranoid ] && [ "$(cat /proc/sys/kernel/perf_event_paranoid)" -gt 1 ]; then
+  echo "samply needs kernel.perf_event_paranoid <= 1: sudo sysctl kernel.perf_event_paranoid=1" >&2
+  exit 1
+fi
+
+export BENCH_PROFILE="$CELL" BENCH_SECONDS="$SECONDS_TO_RUN"
+samply record --save-only --unstable-presymbolicate -o "$OUT.json.gz" -- "$(command -v ruby)" "$SCRIPT"
+python3 "$BENCH_DIR/lib/samply_fold.py" "$OUT.json.gz" "$OUT"
+
+if command -v inferno-flamegraph >/dev/null; then
+  inferno-flamegraph --title "kabosu ${PROFILE_LABEL:-profile} $CELL (on-CPU)" "$OUT.folded" >"$OUT.svg"
+fi
+
+python3 "$BENCH_DIR/lib/profile_summary.py" "$OUT.folded" --threads "$OUT.threads.folded" | tee "$OUT.txt"

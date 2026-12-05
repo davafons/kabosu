@@ -9,3 +9,4 @@ publish = false
 
 [dependencies]
 sudachi = { git = "https://github.com/WorksApplications/sudachi.rs", tag = "v0.7.0" }
+serde_json = "1"

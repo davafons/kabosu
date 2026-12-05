@@ -300,51 +300,22 @@ Kabosu.build_user_dict("names.csv", output: "names.dic")
 
 ## Benchmarks
 
-Kabosu ships with a benchmark suite that measures tokenization throughput and compares the Ruby bindings against raw [sudachi.rs](https://github.com/WorksApplications/sudachi.rs).
+Kabosu is benchmarked against [SudachiPy](https://github.com/WorksApplications/sudachi.rs/tree/develop/python) (the official Python binding) and raw [sudachi.rs](https://github.com/WorksApplications/sudachi.rs), all three on the same dictionary file, config and corpus ([Wagahai wa Neko de Aru](https://www.aozora.gr.jp/cards/000148/card789.html), Aozora Bunko, public domain).
 
-This benchmark uses [Wagahai wa Neko de Aru](https://www.aozora.gr.jp/cards/000148/card789.html) (I Am a Cat) by Natsume Soseki, sourced from [Aozora Bunko](https://www.aozora.gr.jp/) (public domain) as the source text. ~958 KB of Japanese prose, 2,256 lines as input.
+One pass over 6,428 sentences (207k morphemes), split mode C, single thread, median of 15 passes:
 
-### Results
+| Workload | sudachi.rs (Rust) | SudachiPy | kabosu | kabosu + YJIT |
+|---|---:|---:|---:|---:|
+| tokenize only | 263 ms | 264 ms | 290 ms | 286 ms |
+| + `surface` of every morpheme | 264 ms | 306 ms | 348 ms | 328 ms |
+| + 5 fields of every morpheme | 302 ms | 411 ms | 445 ms | 410 ms |
 
-Measured on an AMD Ryzen 7 5800X, `full` dictionary edition, Ruby 3.4, Rust 1.84:
+- Memory: 221 MB RSS at steady state with the core dictionary (SudachiPy 201 MB, Rust 184 MB); creating 5,000 tokenizers or reloading the dictionary 20 times leaves RSS flat.
+- Threads: tokenize-only throughput on 8 threads is 4.4x one thread with a shared tokenizer, 5.0x with `tokenize_batch` (SudachiPy 6.7x with a tokenizer per thread).
 
-Single-thread (10 iterations):
+Measured on an AMD Ryzen 7 5800X, Linux x86_64, Ruby 4.0.2, CPython 3.14.8 with SudachiPy 0.7.0, Rust 1.95.0, sudachi.rs 0.7.0, SudachiDict core 20261015. Rust reads fields as borrowed strings and builds no objects, so it is a floor rather than a peer. SudachiPy's Linux wheel is built with profile-guided optimization; kabosu is not.
 
-| Scenario | Rust | Ruby | Ratio |
-|---|---|---|---|
-| split_sentences | 1.550s | 1.615s | 1.0x |
-| tokenize (mode C) | 3.148s | 3.395s | 1.1x |
-| tokenize (mode A) | 3.227s | 3.525s | 1.1x |
-| tokenize (mode B) | 3.226s | 3.582s | 1.1x |
-| **Throughput** | **2.94 MB/s** | **2.69 MB/s** | **1.1x** |
-
-Multithread (8 threads x 20,000 requests):
-
-| Scenario | Rust | Ruby | Ratio |
-|---|---|---|---|
-| rails-style shared tokenizer | 1.475s | 2.101s | 1.4x |
-| tokenizer per thread | 1.381s | 2.154s | 1.6x |
-| **Throughput ST** | **20.44 MB/s** | **14.35 MB/s** | **1.4x** |
-| **Throughput PT** | **21.84 MB/s** | **14.00 MB/s** | **1.6x** |
-
-Notes:
-- `shared tokenizer` matches Rails-style access where all request threads call one tokenizer instance.
-- `per thread` creates one tokenizer per worker thread.
-- Ratios are `Ruby / Rust`, and values vary by CPU, Ruby version, and dictionary edition.
-
-To reproduce these results, run:
-
-```sh
-bundle exec ruby bench/start
-```
-
-To generate flamegraph SVGs alongside the benchmark:
-
-```sh
-bundle exec ruby bench/start --profile
-```
-
-This records both the Rust and Ruby runs with `perf` and produces interactive SVGs (`bench/flamegraph-rust.svg`, `bench/flamegraph-ruby.svg`). Open them in a browser to explore.
+Methodology, the full tables and how to reproduce are in [bench/README.md](bench/README.md).
 
 ## Contributing
 
@@ -356,5 +327,5 @@ bundle exec rake kabosu:install # Install Sudachi dictionary
 bundle exec rake compile        # Build the native extension  
 bundle exec rake test           # Run tests
 
-bench/start                     # Run benchmarks
+bench/run                       # Run benchmarks
 ```

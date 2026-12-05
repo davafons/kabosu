@@ -1,0 +1,283 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+#
+# Runs the whole benchmark suite (kabosu, SudachiPy, raw sudachi.rs) and writes
+# bench/results/<label>.json and bench/results/<label>.md.
+#
+#   bench/run                               # everything, label "latest"
+#   bench/run --label after-fix             # name the result files
+#   bench/run --lib ../other/lib --label x  # measure another checkout's build
+#   bench/run --only speed,churn            # speed | memory | churn | threads
+#   bench/run --quick                       # fewer passes, for a smoke test (CI)
+#   bench/run --resume --label x            # continue an interrupted run of that label
+#   bench/run --render baseline             # rebuild the .md from the .json
+#   bench/run --compare main,round1,round2  # table of the kabosu numbers of several runs
+#
+# Environment:
+#   KABOSU_LIB    lib/ directory of the kabosu build to measure (default: this checkout)
+#   KABOSU_DICT   dictionary file (default: newest installed core edition)
+#   BENCH_PYTHON  python with sudachipy installed (default: test/parity/venv)
+#   BENCH_ROUNDS, BENCH_ITERS, BENCH_WARMUP, BENCH_THREADS, BENCH_THREAD_REPS,
+#   BENCH_CHURN_TOKENIZERS, BENCH_CHURN_DICTS, BENCH_SOAK_SENTENCES
+#
+# See bench/README.md for methodology and caveats.
+#
+require "optparse"
+require "etc"
+require "tmpdir"
+require "open3"
+require "time"
+require_relative "lib/support"
+require_relative "lib/report"
+
+SUITES = %w[speed memory churn threads].freeze
+RESULTS_DIR = File.join(Bench::BENCH_DIR, "results")
+RUST_DIR = File.join(Bench::BENCH_DIR, "rust_bench")
+RUST_BIN = File.join(RUST_DIR, "target", "release", "kabosu-bench")
+SCRIPTS = { "speed" => "bench_tokenize", "memory" => "bench_memory", "churn" => "bench_churn",
+            "threads" => "bench_multithread" }.freeze
+
+options = { label: "latest", only: SUITES, quick: false }
+OptionParser.new do |o|
+  o.on("--label NAME") { options[:label] = _1 }
+  o.on("--lib PATH", "lib/ of the kabosu build to measure") { ENV["KABOSU_LIB"] = File.expand_path(_1) }
+  o.on("--only LIST") { options[:only] = _1.split(",") & SUITES }
+  o.on("--quick") { options[:quick] = true }
+  o.on("--resume", "skip processes already finished for this label") { options[:resume] = true }
+  o.on("--compare A,B[,C...]", Array) { options[:compare] = _1 }
+  o.on("--render LABEL") { options[:render] = _1 }
+end.parse!
+
+result_path = ->(label, ext) { File.exist?(label) ? label : File.join(RESULTS_DIR, "#{label}.#{ext}") }
+
+if options[:compare]
+  labels = options[:compare] + ARGV
+  abort "Usage: bench/run --compare A,B[,C...]" if labels.size < 2
+  puts Bench::Comparison.new(*labels.map { JSON.parse(File.read(result_path[_1, "json"])) }).to_markdown
+  exit
+end
+
+if options[:render]
+  data = JSON.parse(File.read(result_path[options[:render], "json"]))
+  File.write(File.join(RESULTS_DIR, "#{options[:render]}.md"), Bench::Report.new(data).to_markdown)
+  exit
+end
+
+if options[:quick]
+  { "BENCH_ITERS" => "3", "BENCH_WARMUP" => "1", "BENCH_THREAD_REPS" => "2", "BENCH_CHURN_TOKENIZERS" => "500",
+    "BENCH_CHURN_DICTS" => "5", "BENCH_SOAK_SENTENCES" => "50000" }.each { |k, v| ENV[k] ||= v }
+end
+
+# ── Inputs shared by all three implementations ──────────────────────────────
+
+Bench.load_kabosu
+Bench.prepare_corpus!
+env = {
+  "BENCH_DICT" => File.expand_path(Bench.dict_path), "BENCH_CONFIG" => Bench.config_path,
+  "BENCH_RESOURCES" => Bench.resources_dir, "BENCH_SENTENCES" => Bench.sentences_path,
+  "BENCH_CHUNKS" => Bench.chunks_path, "KABOSU_LIB" => Bench.lib_dir, "PYTHONDONTWRITEBYTECODE" => "1"
+}
+
+python = ENV["BENCH_PYTHON"] || File.join(Bench::ROOT_DIR, "test", "parity", "venv", "bin", "python")
+python = nil unless File.executable?(python) && system(python, "-c", "import sudachipy", err: File::NULL)
+warn "SudachiPy not found (#{ENV["BENCH_PYTHON"] || "test/parity/venv"}): run test/parity/setup.sh. Skipping it." unless python
+
+ruby = RbConfig.ruby
+yjit = system(ruby, "--yjit", "-e", "exit(defined?(RubyVM::YJIT) && RubyVM::YJIT.enabled? ? 0 : 1)", err: File::NULL)
+
+warn "Building the Rust runner..."
+system("cargo", "build", "--release", "--quiet", chdir: RUST_DIR) || abort("cargo build failed")
+
+# ── Running one benchmark process ───────────────────────────────────────────
+
+# Peak RSS of a child process. /usr/bin/time where it exists (BSD `-l` on
+# macOS, GNU `-v` on Linux); otherwise a python3 one-liner around getrusage,
+# since many Linux installs ship no /usr/bin/time.
+TIME_BIN = "/usr/bin/time"
+RUSAGE_PY = <<~PY
+  import resource, subprocess, sys
+  code = subprocess.call(sys.argv[1:])
+  peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+  print("peak-rss-kb: %d" % (peak // 1024 if sys.platform == "darwin" else peak), file=sys.stderr)
+  sys.exit(code)
+PY
+PEAK_WRAPPER =
+  if File.executable?(TIME_BIN)
+    [TIME_BIN, RUBY_PLATFORM.include?("darwin") ? "-l" : "-v"]
+  elsif system("python3", "-c", "import resource", err: File::NULL)
+    ["python3", "-c", RUSAGE_PY]
+  else
+    warn "No /usr/bin/time and no python3: peak RSS will not be recorded."
+    []
+  end
+
+def peak_rss_mb(stderr)
+  if (bytes = stderr[/(\d+)\s+maximum resident set size/, 1])
+    bytes.to_i / 1024.0 / 1024.0
+  elsif (kb = stderr[/Maximum resident set size \(kbytes\): (\d+)/, 1] || stderr[/peak-rss-kb: (\d+)/, 1])
+    kb.to_i / 1024.0
+  end
+end
+
+# Seconds this machine has spent suspended since boot (Linux only). The timers
+# in the benchmarks do not count suspended time, but a process frozen in the
+# middle of a pass comes back to cold caches and a slow clock, so a process
+# during which this grew is thrown away and run again.
+def suspended_seconds
+  return 0.0 unless defined?(Process::CLOCK_BOOTTIME)
+
+  Process.clock_gettime(Process::CLOCK_BOOTTIME) - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+end
+
+RERUNS = []
+STATE = {}
+
+# One benchmark process. With a key, its result is kept in the label's
+# .partial.json so that `--resume` can skip it after an interrupted run.
+def measure(env, cmd, out: true, key: nil)
+  return STATE[key] if key && STATE.key?(key)
+
+  result = nil
+  5.times do
+    before = suspended_seconds
+    result = measure_once(env, cmd, out: out)
+    slept = suspended_seconds - before
+    break if slept < 0.5
+
+    RERUNS << "#{key || cmd.last} (suspended #{slept.round}s)"
+    warn "   machine was suspended for #{slept.round}s during this process: running it again"
+  end
+  if key
+    STATE[key] = result
+    File.write(STATE_PATH, JSON.generate("state" => STATE, "reruns" => RERUNS))
+  end
+  result
+end
+
+# Runs cmd under the peak-RSS wrapper, returning [parsed BENCH_OUT payloads, peak RSS].
+def measure_once(env, cmd, out: true)
+  Dir.mktmpdir("kabosu-bench") do |dir|
+    out_file = File.join(dir, "out.json")
+    wrapped = [*PEAK_WRAPPER, *cmd]
+    _stdout, stderr, status = Open3.capture3(env.merge("BENCH_OUT" => out_file), *wrapped)
+    stderr.each_line { warn "   #{_1}" unless _1.match?(/^\s+\d+\s|^\s+\d+\.\d+ real|^\s+[A-Z].*: |^peak-rss-kb/) }
+    abort "FAILED: #{cmd.join(" ")}\n#{stderr}" unless status.success?
+    payloads = out ? [JSON.parse(File.read(out_file))].flatten(1) : []
+    peak = peak_rss_mb(stderr)
+    payloads.each { _1["peak_rss_mb"] = peak }
+    [payloads, peak]
+  end
+end
+
+runners = {
+  "rust" => ->(suite) { [RUST_BIN, suite] },
+  "sudachipy" => python && ->(suite) { [python, File.join(Bench::BENCH_DIR, "py", "#{SCRIPTS[suite]}.py")] },
+  "kabosu" => ->(suite) { [ruby, File.join(Bench::BENCH_DIR, "#{SCRIPTS[suite]}.rb")] },
+  "kabosu+yjit" => yjit && ->(suite) { [ruby, "--yjit", File.join(Bench::BENCH_DIR, "#{SCRIPTS[suite]}.rb")] }
+}.select { |_, command| command }
+
+# Timed suites run in several rounds, implementations interleaved, and the
+# samples of all rounds are pooled per cell. Background load on the machine then
+# lands on every implementation instead of on whichever happened to be running.
+TIMED = %w[speed threads].freeze
+rounds = Integer(ENV.fetch("BENCH_ROUNDS", options[:quick] ? "1" : "3"))
+
+def pool!(into, payload)
+  into["results"].zip(payload["results"]) { |a, b| a["times"].concat(b["times"]) if a["times"] && b["times"] }
+  into["peak_rss_mb"] = [into["peak_rss_mb"], payload["peak_rss_mb"]].compact.max
+end
+
+load_average = `uptime`[/load averages?: (.*)/, 1]
+FileUtils.mkdir_p(RESULTS_DIR)
+json_path = File.join(RESULTS_DIR, "#{options[:label]}.json")
+md_path = File.join(RESULTS_DIR, "#{options[:label]}.md")
+STATE_PATH = File.join(RESULTS_DIR, "#{options[:label]}.partial.json")
+if options[:resume] && File.exist?(STATE_PATH)
+  saved = JSON.parse(File.read(STATE_PATH))
+  STATE.merge!(saved["state"])
+  RERUNS.concat(saved["reruns"])
+  warn "Resuming: #{STATE.size} finished processes will be skipped."
+end
+# A partial run (--only) updates its suites in an existing result file.
+data = options[:only] != SUITES && File.exist?(json_path) ? JSON.parse(File.read(json_path)) : {}
+options[:only].each do |suite|
+  merged = {}
+  (TIMED.include?(suite) ? rounds : 1).times do |round|
+    runners.each do |name, command|
+      warn "=> #{suite}: #{name} (round #{round + 1})"
+      # Speed: one process per corpus, so that no cell inherits allocator or
+      # tokenizer state from a differently shaped workload.
+      runs = suite == "speed" ? %w[sentences chunks].map { env.merge("BENCH_CORPUS" => _1) } : [env]
+      payloads = runs.flat_map do |run_env|
+        key = [suite, round, name, run_env["BENCH_CORPUS"]].compact.join("/")
+        # Deep copy: pooling below appends to these arrays, and the cached
+        # originals must stay as measured.
+        Marshal.load(Marshal.dump(measure(run_env, command.call(suite), key: key).first))
+      end
+      payloads = payloads.group_by { _1["impl"] }.map do |_, parts|
+        parts.first.merge("results" => parts.flat_map { _1["results"] },
+                          "peak_rss_mb" => parts.filter_map { _1["peak_rss_mb"] }.max)
+      end
+      payloads.each do |payload|
+        merged.key?(payload["impl"]) ? pool!(merged[payload["impl"]], payload) : merged[payload["impl"]] = payload
+      end
+    end
+  end
+  data[suite] = merged.values
+end
+
+# Allocation counting is a second process per binding (see bench_memory.rb).
+if options[:only].include?("memory")
+  runners.except("rust").each do |name, command|
+    warn "=> memory: #{name} allocations"
+    extra = measure(env, [*command.call("memory"), "allocations"], key: "allocations/#{name}").first.first
+    data["memory"].find { _1["impl"] == extra["impl"] }["allocations"] = extra["allocations"]
+  end
+end
+
+bare = data.dig("meta", "bare_interpreter_rss_mb") || {}
+if options[:only].include?("memory")
+  bare["kabosu"] = measure({}, [ruby, "-e", ""], out: false).last
+  bare["kabosu+yjit"] = measure({}, [ruby, "--yjit", "-e", ""], out: false).last if yjit
+  bare["sudachipy"] = measure({}, [python, "-c", ""], out: false).last if python
+  bare["rust"] = nil
+end
+
+# ── Metadata ────────────────────────────────────────────────────────────────
+
+sh = ->(cmd) { `#{cmd} 2>/dev/null`.strip }
+revision = Dir.chdir(File.dirname(Bench.lib_dir)) do
+  if File.directory?(".jj") || sh["jj root"] != ""
+    sh["jj log --ignore-working-copy --no-graph -r @ -T 'change_id.short() ++ \" \" ++ commit_id.short() ++ \" (parent \" ++ parents.map(|p| p.commit_id().short()).join(\",\") ++ \")\"'"]
+  else
+    sh["git rev-parse --short HEAD"]
+  end
+end
+# Identifies the build even where the checkout has no VCS metadata (a copy on
+# another machine): a digest of the compiled extension.
+require "digest"
+extension = Dir[File.join(Bench.lib_dir, "kabosu", "**", "kabosu.{bundle,so,dll}")].first
+build = extension ? Digest::SHA256.file(extension).hexdigest[0, 12] : "unknown"
+sentences = Bench.sentences
+data["meta"] = {
+  "build" => build,
+  "label" => options[:label], "date" => Time.now.iso8601, "revision" => revision,
+  "cpu" => RUBY_PLATFORM.include?("darwin") ? sh["sysctl -n machdep.cpu.brand_string"] : sh["grep -m1 'model name' /proc/cpuinfo | cut -d: -f2"],
+  "cores" => Etc.nprocessors,
+  "os" => sh["uname -srm"], "load_average" => load_average,
+  "kabosu_version" => Kabosu::VERSION, "kabosu_lib" => Bench.lib_dir, "ruby" => RUBY_DESCRIPTION,
+  "yjit_available" => yjit, "python" => python && sh["#{python} -c 'import sys, sudachipy; print(\"CPython\", sys.version.split()[0], \"/ SudachiPy\", sudachipy.__version__)'"],
+  "rustc" => sh["rustc --version"], "dict" => env["BENCH_DICT"], "dict_bytes" => File.size(env["BENCH_DICT"]),
+  "config" => env["BENCH_CONFIG"], "corpus" => File.basename(Bench::CORPUS), "sentences" => sentences.size,
+  "chunks" => Bench.chunks.size, "chars" => sentences.sum(&:size),
+  "iterations" => Bench.iterations, "warmup" => Bench.warmup, "rounds" => rounds,
+  "thread_reps" => Integer(ENV.fetch("BENCH_THREAD_REPS", "3")),
+  "reruns" => RERUNS, "batch" => Bench::BATCH, "soak_sentences" => Integer(ENV.fetch("BENCH_SOAK_SENTENCES", "1000000")), "bare_interpreter_rss_mb" => bare
+}
+
+File.write(json_path, JSON.pretty_generate(data) << "\n")
+File.write(md_path, Bench::Report.new(data).to_markdown)
+FileUtils.rm_f(STATE_PATH)
+warn "\nWrote #{json_path}\nWrote #{md_path}"
+puts File.read(md_path)
