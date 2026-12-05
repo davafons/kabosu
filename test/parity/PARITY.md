@@ -4,11 +4,19 @@ How close are kabosu's Ruby bindings to the official [SudachiPy](https://github.
 Python bindings? Both wrap the same `sudachi.rs` core (kabosu via magnus, SudachiPy
 via PyO3), so this measures the binding layer, not the analyzer.
 
-`test/parity_test.rb` proves the claim mechanically: it runs the shared corpus
-through kabosu and through SudachiPy **pointed at the same dictionary, config,
-and resources**, and asserts identical values for every field both expose. As of
-sudachi.rs / SudachiPy **v0.7.0**, dictionary `20261015` (core): **all 3759
-field assertions across modes A/B/C pass — zero value divergences.**
+Two suites prove the claim mechanically. Both run kabosu and SudachiPy **against
+the same dictionary, config, and resources** and assert identical values:
+
+| Suite | Inputs | Covers |
+|---|---|---|
+| `test/parity_test.rb` | `test/conformance/corpus.txt`, modes A/B/C | every morpheme field both bindings expose |
+| `test/parity_features_test.rb` | `test/parity/cases.json` | edge-case inputs, `split`, `lookup`, `lookup_all_entries`, `normalize`, `oov_morpheme`, `fields:` subsets, form morphemes, POS matchers, `pos_of`, `entries`, a user dictionary |
+
+As of sudachi.rs / SudachiPy **v0.7.0**, dictionary `20261015` (core): **all
+assertions of both suites pass (3759 + 375) — zero value divergences.** The edge
+cases include the empty string, whitespace-only and multi-line text, half-width
+kana, emoji and other non-BMP characters, combining marks, and text at and one
+byte over the 49,149-byte input limit (which both bindings reject).
 
 The bindings are therefore *output-identical*. What differs is API surface and
 ergonomics.
@@ -18,6 +26,7 @@ ergonomics.
 | Concept | SudachiPy | kabosu | Values agree? |
 |---|---|---|---|
 | Surface | `surface()` | `surface` | ✅ verified |
+| Surface before projection | `raw_surface()` | `raw_surface` (same as `surface`: kabosu has no projections) | ✅ |
 | Part of speech (6-tuple) | `part_of_speech()` | `part_of_speech` | ✅ verified |
 | POS id | `part_of_speech_id()` | `part_of_speech_id` | ✅ verified |
 | Dictionary (base) form | `dictionary_form()` | `dictionary_form` | ✅ verified |
@@ -27,9 +36,12 @@ ergonomics.
 | Dictionary id | `dictionary_id()` | `dictionary_id` | ✅ verified |
 | Word id | `word_id()` | `word_id` | ✅ verified |
 | Synonym group ids | `synonym_group_ids()` | `synonym_group_ids` | ✅ verified |
+| User data | `user_data()` | `user_data` | ✅ verified |
+| Length in characters | `len(m)` | `length` / `size` | ✅ verified |
 | **Start offset (chars)** | `begin()` | `begin_c` | ✅ verified (renamed) |
 | **End offset (chars)** | `end()` | `end_c` | ✅ verified (renamed) |
-| Split into sub-units | `split(mode)` | `split(mode:)` | ✅ equivalent |
+| Split into sub-units | `split(mode)` | `split(mode:)` | ✅ verified (different default, below) |
+| Form morphemes | `dictionary_form_morpheme()`, `normalized_form_morpheme()` | same names | ✅ verified |
 | Head word length | — (removed in 0.7) | `head_word_length` | conformance suite only |
 | Dictionary-form word id | — (removed in 0.7) | `dictionary_form_word_id` | conformance suite only |
 | A-unit split ids | — (removed in 0.7) | `a_unit_split` | conformance suite only |
@@ -42,34 +54,57 @@ ergonomics.
 **character** offsets. kabosu names those `begin_c`/`end_c` and *additionally*
 exposes **byte** offsets as `begin`/`end`. Code ported from SudachiPy that calls
 `begin()`/`end()` must use `begin_c`/`end_c` in kabosu, not `begin`/`end`.
+`char_range` (`text[m.char_range] == m.surface`) and `byte_range` make either
+kind hard to get wrong.
+
+**`split` returns the morpheme itself when there is nothing to split.**
+SudachiPy's `split(mode, add_single=False)` returns an empty list for a morpheme
+with no finer split; kabosu's `split(mode:, add_single: true)` returns a
+one-element list holding it. This is deliberate and kept:
+
+* It is what makes `list.flat_map { _1.split(mode: :a).to_a }` equal the mode-A
+  tokenization, which is the reason to call `split` at all. With SudachiPy's
+  default the same expression silently drops every unsplittable word.
+* It is what kabosu has always done, and flipping a default changes results
+  without raising anywhere.
+* SudachiPy's own opt-in is not usable as a reference: in 0.7.0
+  `m.split(mode, add_single=True)` panics (`PanicException: index out of
+  bounds`) for an unsplittable morpheme of a tokenized list, because the copied
+  node is left pointing at an empty input buffer. kabosu shares the input buffer
+  with the source list and has no such failure.
+
+`add_single: false` gives SudachiPy's result exactly; that is what the parity
+suite compares.
 
 **WordInfo is flattened.** SudachiPy 0.7 removed `get_word_info()`, so it no
 longer exposes these fields at all. kabosu keeps them on the morpheme
 (`head_word_length`, `a_unit_split`, …); they are checked against raw sudachi.rs
 by `test/conformance_test.rb` instead of against SudachiPy.
 
-**kabosu-only accessors:** `begin`/`end` (byte offsets), `total_cost`,
-`system?`, `user?`.
-
-**SudachiPy-only accessors:** `raw_surface()` (surface before input-text-plugin
-rewriting).
+**kabosu-only accessors:** `begin`/`end` (byte offsets), `byte_range`,
+`char_range`, `total_cost`, `system?`, `user?`.
 
 ## Dictionary / Tokenizer level
 
 | Concept | SudachiPy | kabosu |
 |---|---|---|
 | Build a dictionary | `Dictionary(config_path=, resource_dir=, dict=)` | `Kabosu::Dictionary.new(config:, system_dict:, user_dicts:)` |
-| Create a tokenizer | `dict.tokenizer(mode=SplitMode.C)` | `dict.create(mode: :c)` |
-| Tokenize | `tokenizer.tokenize(text, mode)` — mode overridable per call | `tokenizer.tokenize(text)` — mode fixed at create time |
-| Split mode | `SplitMode.A/B/C` | `:a`/`:b`/`:c` (or `Kabosu::MODE_A/B/C`) |
-| POS matcher | `dict.pos_matcher(...)` | `Kabosu::PosMatcher` |
+| Create a tokenizer | `dict.tokenizer(mode=SplitMode.C, fields=None)` | `dict.tokenizer(mode: :c, fields: nil)` (alias `create`) |
+| Tokenize | `tokenizer.tokenize(text)` | `tokenizer.tokenize(text)` |
+| Split mode | `SplitMode.A/B/C`, or `"A"`/`"a"`… | `:a`/`:b`/`:c` (`Kabosu::MODE_A/B/C`), or `"A"`/`"a"`… |
+| Tokenizer's mode | `tokenizer.mode` | `tokenizer.mode` (a Symbol) |
+| Field subsets | `fields={"surface", "pos", …}` | `fields: %i[surface pos_id …]` (SudachiPy's names accepted) |
+| POS by id | `dict.pos_of(pos_id)` | `dict.pos_of(pos_id)`; all of them: `dict.pos_list` |
+| POS matcher | `dict.pos_matcher([...])`, `dict.pos_matcher(fn)` | `dict.pos_matcher([...], ...)`, `dict.pos_matcher { }`; also dictionary-free `Kabosu::PosMatcher.new` |
+| Matcher algebra | `\|`, `&`, `-`, `~`, `len`, iteration | `\|`, `&`, `-`, `~`, `size`, `each`/`to_a`, `ids` |
 | Lookup | `dict.lookup(text)` — exact matches | `dict.lookup(text)` — every prefix match |
 | Scan all entries | `dict.entries()`, `dict.lookup_all_entries(s)` | `dict.entries`, `dict.lookup_all_entries(s)` |
 | OOV morpheme | `dict.oov_morpheme(pos_id, surface, ...)` | `dict.oov_morpheme(pos_id, surface, reading:, ...)` |
 | Normalize text | `dict.text_normalizer().normalize(s)` | `dict.normalize(s)` |
-| Form morphemes | `m.dictionary_form_morpheme()`, `m.normalized_form_morpheme()` | same names |
-| User data | `m.user_data()` | `m.user_data` |
+| Path cost of a result | `morphemes.get_internal_cost()` | `morphemes.internal_cost` |
+| List as text | `str(morphemes)` — surfaces joined by spaces | `morphemes.to_s` |
 | Build a user dictionary | `sudachipy ubuild` (CLI) | `Kabosu.build_user_dict`, `rake kabosu:build_user_dict` |
+| Errors | `sudachipy.errors.SudachiError` | `Kabosu::Error` and its subclasses, by what failed |
 
 **kabosu adds**, with no SudachiPy equivalent: a `MorphemeList` with bulk
 accessors (`surfaces`, `readings`, `dictionary_forms`, `normalized_forms`,
@@ -77,10 +112,32 @@ accessors (`surfaces`, `readings`, `dictionary_forms`, `normalized_forms`,
 `group_morphemes`, sentence splitting (`Kabosu.split_sentences`), and built-in
 dictionary management (`Kabosu::Dictionary.install/list/path`).
 
-**Notable behavioral difference:** SudachiPy lets you pass the split mode to
-`tokenize(text, mode)` per call; kabosu fixes the mode when the tokenizer is
-created via `dict.create(mode:)`. Per-morpheme `split(mode:)` is available in
-both.
+**SudachiPy adds**, with no kabosu equivalent: surface projections
+(`projection=`), the HuggingFace `pre_tokenizer`, and `out=` parameters for
+reusing a `MorphemeList`.
+
+### Differences
+
+**`lookup` returns prefixes.** SudachiPy's `lookup` returns only the entries
+that match the whole query, and reports them against the *normalized* query.
+kabosu returns every entry that is a prefix of the query, with surfaces and
+offsets on the *original* text. The full-length hits are SudachiPy's result;
+the parity suite compares exactly those.
+
+**The split mode is fixed per tokenizer.** SudachiPy still accepts
+`tokenize(text, mode)`, but documents it as deprecated in favour of one
+tokenizer per mode plus `Morpheme.split`, which is what kabosu offers.
+
+**A kabosu tokenizer can be shared between threads.** SudachiPy raises
+`SudachiError` when one `Tokenizer` is used from two threads at once, and asks
+for one tokenizer per thread. A kabosu `Tokenizer` keeps a pool of analyzers,
+so any number of threads may call `tokenize` on it at the same time; both
+bindings release their interpreter lock while analyzing.
+
+**Field names.** kabosu's `fields:` takes Symbols or Strings, in either case,
+and reports the loaded fields back from `tokenizer.fields`. It accepts
+SudachiPy's names (`pos`, `synonym_group_ids`, …) and also lets you select
+`head_word_length` and `split_c`, which SudachiPy cannot name.
 
 ## Reproducing
 
@@ -88,4 +145,10 @@ both.
 test/parity/setup.sh                  # create venv, pip install sudachipy==0.7.0
 ruby -Ilib test/parity/generate.rb    # regenerate fixtures from SudachiPy
 bundle exec ruby -Ilib -Itest test/parity_test.rb
+bundle exec ruby -Ilib -Itest test/parity_features_test.rb
 ```
+
+`generate.rb` runs `dump_sudachipy.py` (corpus tokenization) and
+`dump_features.py` (everything in `cases.json`), and builds the user dictionary
+both bindings then load from `user_dict.csv`. `records.rb` is the Ruby half of
+`dump_features.py`: the two must build the same records.

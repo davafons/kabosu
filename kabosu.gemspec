@@ -19,7 +19,8 @@ Gem::Specification.new do |spec|
     "Cargo.toml",
     "Cargo.lock",
     "LICENSE",
-    "README.md"
+    "README.md",
+    "CHANGELOG.md"
   ]
   spec.require_paths = ["lib"]
   spec.extensions = ["ext/kabosu/extconf.rb"]

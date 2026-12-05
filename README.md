@@ -18,42 +18,47 @@ Ruby bindings for [sudachi.rs](https://github.com/WorksApplications/sudachi.rs),
 ```ruby
 require "kabosu"
 
-# Explicit dictionary + tokenizer lifecycle
+# A dictionary, and a tokenizer made from it
 dict = Kabosu::Dictionary.new(system_dict: Kabosu::Dictionary.path)
-tokenizer = dict.create(mode: :c)
+tokenizer = dict.tokenizer(mode: :c)
 
 # Tokenize Japanese text
-morphemes = Kabosu.tokenize("東京都に住んでいる", tokenizer: tokenizer)
+morphemes = tokenizer.tokenize("東京都に住んでいる")
 
 # Bulk accessors for quick extraction
 morphemes.surfaces          # => ["東京都", "に", "住ん", "で", "いる"]
 morphemes.readings          # => ["トウキョウト", "ニ", "スン", "デ", "イル"]
-morphemes.dictionary_forms  # => ["東京都", "に", "住む", "で", "居る"]
+morphemes.dictionary_forms  # => ["東京都", "に", "住む", "で", "いる"]
+morphemes.to_s              # => "東京都 に 住ん で いる"
 
 # Each morpheme exposes rich linguistic detail
 morpheme = morphemes.first
 morpheme.surface             # => "東京都"          - surface form (as it appears in text)
-morpheme.part_of_speech      # => ["名詞", "固有名詞", "地名", "一般"] — part-of-speech tags
-morpheme.part_of_speech_id   # => 5                - numeric POS id
+morpheme.part_of_speech      # => ["名詞", "固有名詞", "地名", "一般", "*", "*"]
+                             #                     - four POS levels, conjugation type, conjugation form
+morpheme.part_of_speech_id   # => 1349             - numeric POS id (see Dictionary#pos_of)
 morpheme.dictionary_form     # => "東京都"          - base/dictionary form
 morpheme.normalized_form     # => "東京都"          - normalized form
 morpheme.reading_form        # => "トウキョウト"     - phonetic reading
 morpheme.oov?                # => false            - out-of-vocabulary?
-morpheme.dictionary_id       # => 0                - source dictionary id
-morpheme.word_id             # => 544373           - internal word id
+morpheme.dictionary_id       # => 0                - source dictionary id (-1 for OOV)
+morpheme.word_id             # => 7159592          - internal word id
 morpheme.synonym_group_ids   # => []               - synonym group ids
-morpheme.dictionary_form_word_id # => -1           - dictionary-form word id
+morpheme.dictionary_form_word_id # => -1           - dictionary-form word id (-1: the word itself)
 morpheme.head_word_length    # => 9                - bytes of the normalized index form
-morpheme.a_unit_split        # => [123, 456]       - split-A word ids
+morpheme.a_unit_split        # => [2290714, 3237156] - split-A word ids
 morpheme.b_unit_split        # => []               - split-B word ids
-morpheme.word_structure      # => [123, 456]       - word-structure ids
+morpheme.word_structure      # => [2290714, 3237156] - word-structure ids
 morpheme.c_unit_split        # => []               - split-C word ids (V1 dictionaries)
 morpheme.user_data           # => ""               - free text from a user dictionary's user_data column
-morpheme.total_cost          # => 5765             - morphological analysis cost
-morpheme.begin               # => 0                - start byte offset
-morpheme.end                 # => 9                - end byte offset
+morpheme.total_cost          # => 5221             - cumulative lattice path cost
+morpheme.length              # => 3                - length in characters
 morpheme.begin_c             # => 0                - start character offset
 morpheme.end_c               # => 3                - end character offset
+morpheme.char_range          # => 0...3            - text[m.char_range] == m.surface
+morpheme.begin               # => 0                - start BYTE offset
+morpheme.end                 # => 9                - end BYTE offset
+morpheme.byte_range          # => 0...9            - text.byteslice(m.byte_range) == m.surface
 morpheme.system?             # => true             - from system dictionary?
 morpheme.user?               # => false            - from user dictionary?
 
@@ -61,6 +66,10 @@ morpheme.user?               # => false            - from user dictionary?
 Kabosu.split_sentences("東京都に住んでいる。大阪も好きだ。")
 # => ["東京都に住んでいる。", "大阪も好きだ。"]
 ```
+
+[CHANGELOG.md](CHANGELOG.md) lists what changed between releases, and [test/parity/PARITY.md](test/parity/PARITY.md) compares kabosu with SudachiPy, the official Python binding.
+
+`begin`/`end` are byte offsets; use `begin_c`/`end_c`/`char_range` to index into a Ruby String. Every String a morpheme returns is frozen (`+m.surface` gives a mutable copy), and `part_of_speech` is a frozen Array shared by all morphemes with that part of speech.
 
 ## Installation
 
@@ -123,13 +132,45 @@ Sudachi provides three [split modes](https://github.com/WorksApplications/Sudach
 
 ```ruby
 dict = Kabosu::Dictionary.new(system_dict: Kabosu::Dictionary.path)
-tok_a = dict.create(mode: :a)
-tok_c = dict.create(mode: :c)
+tok_a = dict.tokenizer(mode: :a)
+tok_c = dict.tokenizer(mode: :c)
 tok_a.tokenize("東京都").surfaces  # => ["東京", "都"]
 tok_c.tokenize("東京都").surfaces  # => ["東京都"]
+tok_a.mode                         # => :a
+
+# A mode-C morpheme can be split further afterwards
+tok_c.tokenize("東京都").first.split(mode: :a).surfaces  # => ["東京", "都"]
 ```
 
-Modes are symbols only (`:a`, `:b`, `:c` or `Kabosu::MODE_A/B/C`).
+A mode is `:a`, `:b` or `:c` (also `Kabosu::MODE_A/B/C`, or a String in either case); `Tokenizer#mode` returns the Symbol.
+
+`Morpheme#split` returns the morpheme itself when it has no finer split, so `list.flat_map { _1.split(mode: :a).to_a }` is the mode-A tokenization. Pass `add_single: false` for an empty list instead, which is SudachiPy's default.
+
+## Input limits and errors
+
+sudachi.rs indexes its input with 16-bit offsets, so one `tokenize` call takes at most **49,149 bytes** of UTF-8 (about 16,000 kana or kanji). Longer input raises `Kabosu::TokenizationError`; split it first, for example with `Kabosu.split_sentences`. The same limit applies to `Dictionary#lookup` and `#normalize`.
+
+Text must be valid UTF-8 (or another encoding Ruby can transcode to it). Invalid bytes and binary Strings raise `EncodingError`.
+
+| Error | Raised when |
+|---|---|
+| `Kabosu::ConfigError` | a config file is missing, unreadable or invalid |
+| `Kabosu::DictionaryError` | a dictionary cannot be loaded, read or built |
+| `Kabosu::TokenizationError` | `Tokenizer#tokenize` or `Morpheme#split` fails |
+| `Kabosu::LookupError` | `Dictionary#lookup` or `#lookup_all_entries` fails |
+| `Kabosu::SentenceSplitError` | `Kabosu.split_sentences` fails |
+| `Kabosu::Error` | superclass of the above, and anything else native |
+
+Bad arguments raise `ArgumentError`.
+
+## Threads, processes and Ractors
+
+- **Threads.** A `Dictionary` and a `Tokenizer` can be shared by any number of threads; create them once (for example at boot) and reuse them. `tokenize` releases the GVL while it analyzes, so threads tokenize in parallel, each on its own analyzer drawn from a small pool the tokenizer owns. `Dictionary#lookup_all_entries` and `Kabosu.split_sentences` release it too.
+- **Results.** A `MorphemeList` and its morphemes are ordinary Ruby objects: readable from any thread, and valid for as long as you hold them, even after the tokenizer and dictionary that made them are gone.
+- **fork.** Objects created before a `fork` keep working in the child, and the dictionary's memory-mapped pages stay shared, so preloading in a forking server is cheap.
+- **Ractors are not supported.** The extension is not marked Ractor-safe: calling it from a non-main Ractor raises `Ractor::UnsafeError`, and its objects can be neither shared with nor copied into a Ractor. Use threads.
+
+Native memory is released when the Ruby object that owns it is garbage-collected, and is reported to the GC so that short-lived tokenizers and results do not pile up unseen.
 
 ## Advanced Use Cases
 
@@ -140,16 +181,21 @@ dict = Kabosu::Dictionary.new(
   user_dicts: ["/path/to/domain.dic", "/path/to/names.dic"]
 )
 
-# Create tokenizer with explicit mode/fields
-tokenizer = dict.create(mode: :c, fields: %i[surface pos_id reading_form])
+# Load only some word-info fields (faster); the others read as empty
+tokenizer = dict.tokenizer(mode: :c, fields: %i[surface pos_id reading_form])
+tokenizer.fields # => [:surface, :pos_id, :reading_form]
 
-# Tokenize (returns MorphemeList; lazily hydrates morphemes)
+# Tokenize: a MorphemeList, which makes Morpheme objects only when asked
 list = tokenizer.tokenize("国会議事堂前駅")
 list.surfaces
 list.first.part_of_speech
+list.size
+list[0]          # one Morpheme
+list[0, 2]       # an Array of Morphemes, as are list[1..] and list.first(2)
+list.internal_cost
 
 # Dictionary prefix lookup (the query is normalized first, like tokenization)
-dict.lookup("東京都").surfaces
+dict.lookup("東京都").surfaces   # => ["東", …, "東京", "東京都"]
 
 # Morpheme split
 m = tokenizer.tokenize("東京都").first
@@ -158,6 +204,37 @@ m.split(mode: :a).surfaces
 # Sentence splitting
 Kabosu.split_sentences("東京都に住んでいる。大阪も好きだ。", ranges: true)
 Kabosu.split_sentences("長い文...", limit: 12, with_checker: true)
+```
+
+Paths may be Strings or Pathnames. `Dictionary#create` is the older name of `#tokenizer` and still works.
+
+The fields are `surface`, `pos_id`, `normalized_form`, `dictionary_form`, `reading_form`, `head_word_length`, `split_a`, `split_b`, `split_c`, `word_structure`, `synonym_group_ids` and `user_data`, as Symbols or Strings (SudachiPy's `pos` is accepted too). `Morpheme#split` needs `split_a`/`split_b`.
+
+### Parts of speech
+
+```ruby
+# A matcher made by the dictionary decides every part of speech it has up
+# front, so matching one of its morphemes is a table lookup.
+nouns = dict.pos_matcher(["名詞"])
+names = dict.pos_matcher(["名詞", "固有名詞"])       # trailing levels are wildcards
+finite = dict.pos_matcher { |pos| pos[5] == "終止形-一般" }
+
+list = tokenizer.tokenize("東京都に住んでいる")
+list.select_pos(nouns).surfaces   # => ["東京都"]
+list.reject_pos(nouns | finite).surfaces
+nouns.match?(list.first)          # => true
+list.select(&nouns)               # works as a block, and in `case`/`grep`
+
+(nouns - names).size              # set operations: |, &, -, ~
+(~nouns).to_a                     # the matching parts of speech
+nouns.ids                         # and their ids
+
+dict.pos_of(1349)   # => ["名詞", "固有名詞", "地名", "一般", "*", "*"]
+dict.pos_list.size  # every part of speech, indexed by id
+
+# Without a dictionary: compares strings, works on any object with #part_of_speech
+Kabosu::PosMatcher.nouns
+Kabosu::PosMatcher.new(["動詞"], ["形容詞"])
 ```
 
 ### Dictionary entries and forms (sudachi.rs 0.7)
