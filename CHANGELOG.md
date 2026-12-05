@@ -2,7 +2,7 @@
 
 Versions follow sudachi.rs: `0.7.0.x` wraps sudachi.rs `0.7.0`.
 
-## Unreleased (0.7.0.2)
+## 0.7.0.2 (2026-12-05)
 
 A rework of the native binding. Tokenization output is unchanged (it is still
 checked field by field against raw sudachi.rs and against SudachiPy), but a few

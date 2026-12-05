@@ -74,7 +74,9 @@ Kabosu.split_sentences("東京都に住んでいる。大阪も好きだ。")
 ## Installation
 
 - Ruby >= 3.1
-- Rust toolchain (for compiling the native extension)
+- No Rust is needed where a precompiled gem exists: Linux (`x86_64-linux`, `aarch64-linux`, and their `-musl` variants) and macOS (`arm64-darwin`, `x86_64-darwin`).
+- Windows (`x64-mingw-ucrt`) is experimental: the precompiled gem is published only when its smoke test passes, and it has never been tested on a real Windows machine.
+- Any other platform builds the extension from source on install, which needs a Rust toolchain and network access (sudachi.rs is fetched from GitHub).
 
 Add to your Gemfile:
 
@@ -103,9 +105,9 @@ sudachi.rs 0.7 changed the binary dictionary format, so a 0.6 setup needs three 
 
 Other visible changes: `Dictionary#lookup` normalizes the query first (`ｶﾎﾞｽ` finds カボス), joined numerals and katakana carry an OOV `word_id` instead of `4294967295`, and a custom config that names no `char.def`/`unk.def` falls back to the files built into sudachi.rs.
 
-## Upgrading to 0.7.0.2 (unreleased)
+## Upgrading to 0.7.0.2
 
-The fourth version number is kabosu's own; the next release reworks the binding and changes some of its API. Tokenization output is the same. Details and the list of fixes are in [CHANGELOG.md](CHANGELOG.md).
+The fourth version number is kabosu's own; this release reworks the binding and changes some of its API. Tokenization output is the same. Details and the list of fixes are in [CHANGELOG.md](CHANGELOG.md).
 
 | Before | Now |
 |---|---|
