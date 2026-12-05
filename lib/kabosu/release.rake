@@ -1,8 +1,12 @@
 namespace :release do
-  desc "Bump version. Usage: rake release:bump[1.2.3]"
+  # The gem version is the sudachi.rs version plus an optional fourth part of
+  # kabosu's own (0.7.0.2). Cargo only takes three, so the crate keeps the
+  # sudachi.rs part.
+  desc "Bump version. Usage: rake release:bump[0.7.0.2]"
   task :bump, [:version] do |_t, args|
     version = args[:version]
-    abort "Usage: rake release:bump[1.2.3]" unless version&.match?(/\A\d+\.\d+\.\d+\z/)
+    abort "Usage: rake release:bump[0.7.0.2]" unless version&.match?(/\A\d+\.\d+\.\d+(\.\d+)?\z/)
+    crate_version = version.split(".").first(3).join(".")
 
     # Update lib/kabosu/version.rb
     version_file = File.expand_path("version.rb", __dir__)
@@ -14,7 +18,7 @@ namespace :release do
     # Update ext/kabosu/Cargo.toml
     cargo_file = File.expand_path("../../ext/kabosu/Cargo.toml", __dir__)
     content = File.read(cargo_file)
-    new_content = content.sub(/^version = ".*"/, %(version = "#{version}"))
+    new_content = content.sub(/^version = ".*"/, %(version = "#{crate_version}"))
     File.write(cargo_file, new_content)
     puts "Updated #{cargo_file}"
 
@@ -29,11 +33,4 @@ end
 desc "Build the gem"
 task :build do
   sh "gem build kabosu.gemspec"
-end
-
-desc "Build and push the gem to RubyGems"
-task release: :build do
-  gemfile = Dir["kabosu-*.gem"].max_by { |f| File.mtime(f) }
-  abort "No .gem file found" unless gemfile
-  sh "gem push #{gemfile}"
 end
