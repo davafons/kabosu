@@ -94,6 +94,33 @@ class MorphemeTest < Minitest::Test
     assert_equal({ surface: "東京都" }, @tok.tokenize("東京都").first.deconstruct_keys([:surface]))
   end
 
+  # ── Equality ──
+
+  def test_morphemes_are_equal_by_value
+    text = "東京都に住んでいる"
+    list = @tok.tokenize(text)
+    again = @tok.tokenize(text)
+    grouped = list.group_morphemes.flatten
+
+    assert_equal list.to_a, grouped
+    assert_equal list.to_a, again.to_a
+    assert_equal list.map(&:hash), again.map(&:hash)
+    assert list[0].eql?(again[0])
+    assert_equal 5, (list.to_a + again.to_a + grouped).uniq.size
+    assert_equal 0, { list[0] => 0 }[again[0]]
+  end
+
+  def test_morphemes_that_differ_are_not_equal
+    list = @tok.tokenize("猫と猫")
+    other = Kabosu::Dictionary.new(system_dict: Kabosu::Dictionary.path).tokenizer.tokenize("猫と猫")
+
+    refute_equal list[0], list[2], "the same word at another offset"
+    refute_equal list[0], list[1]
+    refute_equal list[0], other[0], "the same word of another dictionary"
+    refute_equal list[0], "猫"
+    refute_equal list[0], nil
+  end
+
   # ── Lifetimes ──
 
   def test_morphemes_outlive_their_list_tokenizer_and_dictionary

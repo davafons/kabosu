@@ -81,6 +81,9 @@ return types and edge-case behaviours are different: see **Changed**.
 - `Kabosu.split_sentences(dictionary:)` accepts a `Kabosu::Dictionary`, which
   is reused, as well as a path, which is loaded on every call.
 - `Morpheme#to_h` and `#deconstruct_keys` (pattern matching).
+- `Morpheme#==`, `#eql?` and `#hash` compare by value: the same word of the
+  same dictionary with the same surface and offsets, whichever object it was
+  read through.
 - A tokenizer keeps separate analyzers for inputs over 4 KB, so one large
   document no longer slows down every short sentence tokenized after it.
 - `Kabosu.build_user_dict` releases the GVL while it builds.

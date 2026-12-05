@@ -155,6 +155,9 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     morph_class.define_method("user?", method!(RbMorpheme::is_user, 0))?;
     morph_class.define_method("_split", method!(RbMorpheme::split, 2))?;
     morph_class.define_method("length", method!(RbMorpheme::length, 0))?;
+    morph_class.define_method("==", method!(RbMorpheme::is_equal, 1))?;
+    morph_class.define_method("eql?", method!(RbMorpheme::is_equal, 1))?;
+    morph_class.define_method("hash", method!(RbMorpheme::hash, 0))?;
     morph_class.define_method("inspect", method!(RbMorpheme::inspect, 0))?;
     morph_class.define_method("to_s", method!(RbMorpheme::surface, 0))?;
 

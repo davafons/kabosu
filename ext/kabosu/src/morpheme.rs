@@ -1,8 +1,13 @@
 use magnus::typed_data::Obj;
 use magnus::value::{Opaque, ReprValue};
-use magnus::{gc, DataTypeFunctions, Error, IntoValue, RArray, RString, Ruby, TypedData, Value};
+use magnus::{
+    gc, DataTypeFunctions, Error, IntoValue, RArray, RString, Ruby, TryConvert, TypedData, Value,
+};
 use std::cell::OnceCell;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::mem::size_of;
+use std::sync::Arc;
 use sudachi::analysis::morpheme::{MorphemeRef, MorphemeView, SingleMorpheme};
 use sudachi::dic::subset::InfoSubset;
 use sudachi::dic::word_id::WordId;
@@ -342,6 +347,37 @@ impl RbMorpheme {
                 Ok(array.into_value_with(ruby))
             }
         }
+    }
+
+    /// Two morphemes are equal when they are the same word of the same
+    /// dictionary with the same surface and offsets, whichever list or object
+    /// they were read through.
+    pub(crate) fn is_equal(ruby: &Ruby, rb_self: &Self, other: Value) -> bool {
+        let Ok(other) = <&Self>::try_convert(other) else {
+            return false;
+        };
+        if std::ptr::eq(rb_self, other) {
+            return true;
+        }
+        rb_self.view(ruby, |a| {
+            other.view(ruby, |b| {
+                a.word_id() == b.word_id()
+                    && a.begin() == b.begin()
+                    && a.end() == b.end()
+                    && Arc::ptr_eq(a.dict(), b.dict())
+                    && *a.surface() == *b.surface()
+            })
+        })
+    }
+
+    pub(crate) fn hash(ruby: &Ruby, rb_self: &Self) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        rb_self.view(ruby, |m| {
+            (m.word_id().as_raw(), m.begin(), m.end()).hash(&mut hasher);
+            m.surface().hash(&mut hasher);
+        });
+        // Ruby wants a Fixnum.
+        hasher.finish() >> 2
     }
 
     pub(crate) fn inspect(ruby: &Ruby, rb_self: &Self) -> String {
