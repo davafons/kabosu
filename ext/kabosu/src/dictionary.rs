@@ -79,6 +79,10 @@ impl PosTable {
         ruby.get_inner(self.0).entry(pos_id as isize)
     }
 
+    fn array(&self, ruby: &Ruby) -> RArray {
+        ruby.get_inner(self.0)
+    }
+
     pub(crate) fn mark(&self, marker: &gc::Marker) {
         marker.mark(self.0);
     }
@@ -219,6 +223,25 @@ impl RbDictionary {
         Ok(RbMorpheme::standalone(entry, self.pos_table))
     }
 
+    /// Every part of speech of this dictionary, indexed by POS id: the frozen
+    /// table itself, not a copy.
+    pub(crate) fn pos_list(ruby: &Ruby, rb_self: &Self) -> RArray {
+        rb_self.pos_table.array(ruby)
+    }
+
+    /// The part of speech with this id, or nil when there is none.
+    pub(crate) fn pos_of(
+        ruby: &Ruby,
+        rb_self: &Self,
+        pos_id: i64,
+    ) -> Result<Option<RArray>, Error> {
+        let table = rb_self.pos_table.array(ruby);
+        match usize::try_from(pos_id) {
+            Ok(index) if index < table.len() => table.entry(index as isize).map(Some),
+            _ => Ok(None),
+        }
+    }
+
     /// The text after this dictionary's input-text plugins: what tokenization
     /// and lookup actually match against.
     pub(crate) fn normalize(&self, text: String) -> Result<String, Error> {
@@ -227,7 +250,7 @@ impl RbDictionary {
             .map_err(kabosu_error)
     }
 
-    pub(crate) fn create(
+    pub(crate) fn tokenizer(
         &self,
         mode: Option<Value>,
         fields: Option<Value>,

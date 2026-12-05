@@ -216,6 +216,11 @@ impl RbMorpheme {
         rb_self.view(ruby, |m| m.end_c())
     }
 
+    /// Length in characters.
+    pub(crate) fn length(ruby: &Ruby, rb_self: &Self) -> usize {
+        rb_self.view(ruby, |m| m.end_c() - m.begin_c())
+    }
+
     /// The cumulative lattice path cost up to this morpheme. Only meaningful
     /// for mode-C tokenization results: sudachi.rs gives the pieces of a split
     /// word `i32::MAX`, and standalone morphemes have no path at all.

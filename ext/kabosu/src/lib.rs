@@ -28,7 +28,6 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     let module = ruby.define_module("Kabosu")?;
     errors::define_classes(ruby, module)?;
 
-    // Internal sentence splitter APIs. Ruby wraps these with keywords.
     module.define_module_function("_split_sentences", function!(split_sentences, 3))?;
     module.define_module_function(
         "_split_sentences_with_ranges",
@@ -37,11 +36,15 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
 
     module.define_module_function("_build_user_dict", function!(user_dict::build_user_dict, 4))?;
 
+    // Methods named with a leading underscore are the native halves of
+    // public methods that lib/kabosu.rb defines with keyword arguments and
+    // argument checks. Ruby makes them private.
+
     // Kabosu::Dictionary
     let dict_class = module.define_class("Dictionary", ruby.class_object())?;
-    dict_class.define_singleton_method("new", function!(RbDictionary::new, 3))?;
-    dict_class.define_method("lookup", method!(RbDictionary::lookup, 1))?;
-    dict_class.define_method("create", method!(RbDictionary::create, 3))?;
+    dict_class.define_singleton_method("_new", function!(RbDictionary::new, 3))?;
+    dict_class.define_method("_tokenizer", method!(RbDictionary::tokenizer, 3))?;
+    dict_class.define_method("_lookup", method!(RbDictionary::lookup, 1))?;
     dict_class.define_method("_each_entry", method!(RbDictionary::each_entry, 0))?;
     dict_class.define_method(
         "_lookup_all_entries",
@@ -49,6 +52,8 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     )?;
     dict_class.define_method("_oov_morpheme", method!(RbDictionary::oov_morpheme, 5))?;
     dict_class.define_method("normalize", method!(RbDictionary::normalize, 1))?;
+    dict_class.define_method("pos_list", method!(RbDictionary::pos_list, 0))?;
+    dict_class.define_method("pos_of", method!(RbDictionary::pos_of, 1))?;
 
     // Kabosu::NativeMorphemeList: one analysis result, wrapped by the Ruby
     // Kabosu::MorphemeList.
@@ -64,7 +69,7 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
 
     // Kabosu::Tokenizer
     let tok_class = module.define_class("Tokenizer", ruby.class_object())?;
-    tok_class.define_method("tokenize", method!(RbTokenizer::tokenize, 1))?;
+    tok_class.define_method("_tokenize", method!(RbTokenizer::tokenize, 1))?;
     tok_class.define_method("mode", method!(RbTokenizer::mode, 0))?;
     tok_class.define_method("fields", method!(RbTokenizer::fields, 0))?;
     tok_class.define_method("debug?", method!(RbTokenizer::is_debug, 0))?;
@@ -72,6 +77,9 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     // Kabosu::Morpheme
     let morph_class = module.define_class("Morpheme", ruby.class_object())?;
     morph_class.define_method("surface", method!(RbMorpheme::surface, 0))?;
+    // SudachiPy's name for the surface before any projection. kabosu has no
+    // projections, so it is the surface.
+    morph_class.define_method("raw_surface", method!(RbMorpheme::surface, 0))?;
     morph_class.define_method("part_of_speech", method!(RbMorpheme::part_of_speech, 0))?;
     morph_class.define_method(
         "part_of_speech_id",
@@ -112,7 +120,8 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     morph_class.define_method("total_cost", method!(RbMorpheme::total_cost, 0))?;
     morph_class.define_method("system?", method!(RbMorpheme::is_system, 0))?;
     morph_class.define_method("user?", method!(RbMorpheme::is_user, 0))?;
-    morph_class.define_method("split", method!(RbMorpheme::split, 2))?;
+    morph_class.define_method("_split", method!(RbMorpheme::split, 2))?;
+    morph_class.define_method("length", method!(RbMorpheme::length, 0))?;
     morph_class.define_method("inspect", method!(RbMorpheme::inspect, 0))?;
     morph_class.define_method("to_s", method!(RbMorpheme::surface, 0))?;
 

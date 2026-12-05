@@ -42,6 +42,34 @@ class MorphemeTest < Minitest::Test
                  @tok.tokenize("東京都").first.inspect)
   end
 
+  # ── Offsets ──
+
+  TEXT = "ｶﾎﾞｽは😀東京都のﾃﾞｼﾞﾀﾙ果物です".freeze
+
+  def test_char_range_and_byte_range_slice_the_surface_out_of_the_text
+    @tok.tokenize(TEXT).each do |m|
+      assert_equal m.surface, TEXT[m.char_range]
+      assert_equal m.surface, TEXT.byteslice(m.byte_range)
+      assert_equal m.begin_c...m.end_c, m.char_range
+      assert_equal m.begin...m.end, m.byte_range
+    end
+  end
+
+  def test_length_is_in_characters
+    @tok.tokenize(TEXT).each do |m|
+      assert_equal m.surface.size, m.length
+      assert_equal m.length, m.size
+    end
+    assert_equal 5, @dict.oov_morpheme(0, "ズィーガン").length
+    assert_equal 2, @tok.tokenize("附属").first.normalized_form_morpheme.length
+  end
+
+  # SudachiPy's name for the surface before any projection; kabosu has no
+  # projections, so it is the surface.
+  def test_raw_surface_is_the_surface
+    @tok.tokenize(TEXT).each { assert_same _1.surface, _1.raw_surface }
+  end
+
   # ── Lifetimes ──
 
   def test_morphemes_outlive_their_list_tokenizer_and_dictionary
