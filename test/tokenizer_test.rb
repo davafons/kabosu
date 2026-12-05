@@ -210,7 +210,7 @@ class TokenizerTest < Minitest::Test
 
     assert_equal %w[東京都 名詞], [m.surface, m.part_of_speech.first]
     assert_equal ["", "", []], [m.reading_form, m.normalized_form, m.synonym_group_ids]
-    assert_equal ["東京都"], m.split(mode: :a).surfaces
+    assert_empty m.split(mode: :a)
   end
 
   def test_unknown_fields_name_every_valid_one

@@ -47,6 +47,11 @@ return types and edge-case behaviours are different: see **Changed**.
 - The parts returned by `Morpheme#split` report sudachi.rs's own `total_cost`
   for split nodes (`2147483647`, the same value a mode-A or mode-B tokenization
   reports) instead of a copy of the parent's cost.
+- `Morpheme#split` defaults to `add_single: false`, as SudachiPy does: a
+  morpheme with no finer split gives an empty list instead of a list holding
+  itself. `mode:` is now required.
+- `Kabosu.tokenize(text, tokenizer:)` is removed; it only called
+  `tokenizer.tokenize(text)`.
 - `Tokenizer#internal_cost` is gone: it was the cost of whichever thread's call
   finished last. Use `MorphemeList#internal_cost` on the result. That reader no
   longer has a writer, and is `nil` for lists that are not a tokenization.

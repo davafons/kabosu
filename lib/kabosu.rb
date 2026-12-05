@@ -221,10 +221,11 @@ module Kabosu
   class Morpheme
     # The sub-units of this morpheme in a finer split mode, as a MorphemeList.
     #
-    # A morpheme with no finer split answers with itself, so that
-    # `list.flat_map { _1.split(mode: :a).to_a }` is the mode-A tokenization.
-    # Pass add_single: false to get an empty list instead (SudachiPy's default).
-    def split(mode: MODE_C, add_single: true)
+    # A morpheme with no finer split gives an empty list, as in SudachiPy. Pass
+    # add_single: true to get a list holding the morpheme itself instead, so
+    # that `list.flat_map { _1.split(mode: :a, add_single: true).to_a }` is the
+    # mode-A tokenization.
+    def split(mode:, add_single: false)
       MorphemeList.new(_split(mode, Arguments.boolean(add_single, "add_single")))
     end
 
@@ -282,13 +283,6 @@ module Kabosu
       else
         _split_sentences(text, limit, dict_path)
       end
-    end
-
-    # Same as `tokenizer.tokenize(text)`.
-    def tokenize(text, tokenizer:)
-      raise ArgumentError, "tokenizer must be a Kabosu::Tokenizer" unless tokenizer.is_a?(Tokenizer)
-
-      tokenizer.tokenize(text)
     end
 
     private :_build_user_dict, :_split_sentences, :_split_sentences_with_ranges

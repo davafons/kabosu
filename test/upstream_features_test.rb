@@ -67,7 +67,8 @@ class UpstreamFeaturesTest < Minitest::Test
                  [m.surface, m.reading_form, m.normalized_form, m.dictionary_form]
     assert_equal %w[名詞 普通名詞 一般], m.part_of_speech.first(3)
     assert_equal [-1, 0, 15, 0, 5], [m.dictionary_id, m.begin, m.end, m.begin_c, m.end_c]
-    assert_equal ["ズィーガン"], m.split(mode: :a).map(&:surface)
+    assert_empty m.split(mode: :a)
+    assert_equal ["ズィーガン"], m.split(mode: :a, add_single: true).map(&:surface)
   end
 
   def test_oov_morpheme_rejects_a_bad_pos_id

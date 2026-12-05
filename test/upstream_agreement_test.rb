@@ -35,7 +35,8 @@ class UpstreamAgreementTest < Minitest::Test
       direct = @dict.create(mode: mode)
       inputs.each do |text|
         want = direct.tokenize(text).map { |m| SPAN.map { m.public_send(_1) } }
-        got = @c.tokenize(text).flat_map { |m| m.split(mode: mode).to_a }.map { |m| SPAN.map { m.public_send(_1) } }
+        got = @c.tokenize(text).flat_map { |m| m.split(mode: mode, add_single: true).to_a }
+                .map { |m| SPAN.map { m.public_send(_1) } }
 
         assert_equal want, got, "mode #{mode}: split disagrees with direct tokenization for #{text.inspect}"
       end

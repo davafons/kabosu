@@ -40,7 +40,7 @@ ergonomics.
 | Length in characters | `len(m)` | `length` / `size` | ✅ verified |
 | **Start offset (chars)** | `begin()` | `begin_c` | ✅ verified (renamed) |
 | **End offset (chars)** | `end()` | `end_c` | ✅ verified (renamed) |
-| Split into sub-units | `split(mode)` | `split(mode:)` | ✅ verified (different default, below) |
+| Split into sub-units | `split(mode, add_single=False)` | `split(mode:, add_single: false)` | ✅ verified |
 | Form morphemes | `dictionary_form_morpheme()`, `normalized_form_morpheme()` | same names | ✅ verified |
 | Head word length | — (removed in 0.7) | `head_word_length` | conformance suite only |
 | Dictionary-form word id | — (removed in 0.7) | `dictionary_form_word_id` | conformance suite only |
@@ -57,24 +57,15 @@ exposes **byte** offsets as `begin`/`end`. Code ported from SudachiPy that calls
 `char_range` (`text[m.char_range] == m.surface`) and `byte_range` make either
 kind hard to get wrong.
 
-**`split` returns the morpheme itself when there is nothing to split.**
-SudachiPy's `split(mode, add_single=False)` returns an empty list for a morpheme
-with no finer split; kabosu's `split(mode:, add_single: true)` returns a
-one-element list holding it. This is deliberate and kept:
-
-* It is what makes `list.flat_map { _1.split(mode: :a).to_a }` equal the mode-A
-  tokenization, which is the reason to call `split` at all. With SudachiPy's
-  default the same expression silently drops every unsplittable word.
-* It is what kabosu has always done, and flipping a default changes results
-  without raising anywhere.
-* SudachiPy's own opt-in is not usable as a reference: in 0.7.0
-  `m.split(mode, add_single=True)` panics (`PanicException: index out of
-  bounds`) for an unsplittable morpheme of a tokenized list, because the copied
-  node is left pointing at an empty input buffer. kabosu shares the input buffer
-  with the source list and has no such failure.
-
-`add_single: false` gives SudachiPy's result exactly; that is what the parity
-suite compares.
+**`split` takes keywords.** `m.split(mode: :a)` and
+`m.split(mode: :a, add_single: true)`, with SudachiPy's default
+(`add_single: false`: a morpheme with no finer split gives an empty list).
+One caveat for anyone comparing the two: in SudachiPy 0.7.0
+`m.split(mode, add_single=True)` panics (`PanicException: index out of bounds`)
+for an unsplittable morpheme of a tokenized list, because the copied node is
+left pointing at an empty input buffer. kabosu shares the input buffer with the
+source list and returns the morpheme. The parity suite therefore compares the
+default, and checks `add_single: true` by its definition.
 
 **WordInfo is flattened.** SudachiPy 0.7 removed `get_word_info()`, so it no
 longer exposes these fields at all. kabosu keeps them on the morpheme

@@ -72,10 +72,11 @@ class ParityFeaturesTest < Minitest::Test
         morphemes = tokenizer.tokenize(text).to_a
         label = "split to #{name} of #{text.inspect}"
 
-        assert_equal expected, morphemes.map { |m| spans(m.split(mode: MODES[name], add_single: false)) }, label
+        assert_equal expected, morphemes.map { |m| spans(m.split(mode: MODES[name])) }, label
         # Not comparable (it panics in SudachiPy 0.7.0), so checked by definition.
         with_single = expected.zip(morphemes).map { |parts, m| parts.empty? ? [span(m)] : parts }
-        assert_equal with_single, morphemes.map { |m| spans(m.split(mode: MODES[name])) }, "#{label}, add_single"
+        assert_equal with_single, morphemes.map { |m| spans(m.split(mode: MODES[name], add_single: true)) },
+                     "#{label}, add_single"
       end
     end
   end
@@ -106,7 +107,7 @@ class ParityFeaturesTest < Minitest::Test
 
   def test_lookup_all_entries_alike
     @py["lookup_all_entries"].each do |query, expected|
-      got = @dict.lookup_all_entries(query).map { record(_1) + [spans(_1.split(mode: :a, add_single: false))] }
+      got = @dict.lookup_all_entries(query).map { record(_1) + [spans(_1.split(mode: :a))] }
 
       assert_equal expected, got, "lookup_all_entries(#{query.inspect})"
     end
@@ -124,7 +125,7 @@ class ParityFeaturesTest < Minitest::Test
                              reading: spec["reading"], normalized_form: spec["normalized_form"],
                              dictionary_form: spec["dictionary_form"])
       got = { "record" => record(m),
-              "split_a" => spans(m.split(mode: :a, add_single: false)),
+              "split_a" => spans(m.split(mode: :a)),
               "split_a_add_single" => spans(m.split(mode: :a, add_single: true)),
               "dictionary_form_morpheme" => span(m.dictionary_form_morpheme) }
 
@@ -148,7 +149,7 @@ class ParityFeaturesTest < Minitest::Test
 
       assert_equal expected["records"], lists.map { |list| list.map { record(_1) } }, label
       assert_equal expected["split_a"],
-                   lists.map { |list| list.map { spans(_1.split(mode: :a, add_single: false)) } }, "#{label}, split"
+                   lists.map { |list| list.map { spans(_1.split(mode: :a)) } }, "#{label}, split"
     end
   end
 
@@ -184,7 +185,7 @@ class ParityFeaturesTest < Minitest::Test
     lists = cases["user_dict_texts"].map { dict.tokenizer.tokenize(_1).to_a }
 
     assert_equal(expected["records"], lists.map { |list| list.map { record(_1) } })
-    assert_equal(expected["split_a"], lists.map { |list| list.map { spans(_1.split(mode: :a, add_single: false)) } })
+    assert_equal(expected["split_a"], lists.map { |list| list.map { spans(_1.split(mode: :a)) } })
     expected["lookup"].each do |query, entries|
       assert_equal entries, dict.lookup(query).select { _1.end == query.bytesize }.map { entry(_1) }, query
     end

@@ -85,7 +85,7 @@ class MorphemeTest < Minitest::Test
     assert_equal %w[東京 都], parts.map(&:surface)
     assert_equal "住む", lemma.surface
     assert_equal "動詞", lemma.part_of_speech.first
-    assert_equal %w[住ん で], morphemes[2].split(mode: :a).map(&:surface) + [morphemes[3].surface]
+    assert_equal %w[住ん で], morphemes[2].split(mode: :a, add_single: true).map(&:surface) + [morphemes[3].surface]
   end
 
   # ── Split ──
@@ -93,17 +93,18 @@ class MorphemeTest < Minitest::Test
   def test_split_of_an_unsplittable_morpheme
     m = @tok.tokenize("猫").first
 
-    assert_equal ["猫"], m.split(mode: :a).map(&:surface)
-    same = m.split(mode: :a).first
+    assert_empty m.split(mode: :a)
+    assert_empty m.split(mode: :c)
+    assert_equal ["猫"], m.split(mode: :a, add_single: true).map(&:surface)
+    same = m.split(mode: :a, add_single: true).first
     assert_equal [m.begin, m.end, m.word_id], [same.begin, same.end, same.word_id]
-    assert_empty m.split(mode: :a, add_single: false)
-    assert_equal ["猫"], m.split(mode: :c).map(&:surface)
+    assert_equal ["猫"], m.split(mode: :c, add_single: true).map(&:surface)
   end
 
   def test_split_parts_can_be_split_again
     tok = @dict.create
-    parts = tok.tokenize("東京都に住んでいる").flat_map { _1.split(mode: :b).to_a }
-    finer = parts.flat_map { _1.split(mode: :a).to_a }
+    parts = tok.tokenize("東京都に住んでいる").flat_map { _1.split(mode: :b, add_single: true).to_a }
+    finer = parts.flat_map { _1.split(mode: :a, add_single: true).to_a }
 
     assert_equal @dict.create(mode: :a).tokenize("東京都に住んでいる").surfaces, finer.map(&:surface)
   end
@@ -115,7 +116,7 @@ class MorphemeTest < Minitest::Test
     assert_kind_of Kabosu::MorphemeList, parts
     assert_equal %w[東京 都], parts.map(&:surface)
     assert_equal([[0, 6], [6, 9]], parts.map { [_1.begin, _1.end] })
-    assert_empty entry.split(mode: :c, add_single: false)
+    assert_empty entry.split(mode: :c)
   end
 
   # ── Lookup ──

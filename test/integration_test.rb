@@ -2,7 +2,7 @@ require_relative "test_helper"
 require "kabosu"
 
 # Exercises kabosu's own API behavior end-to-end against a real dictionary:
-# split modes, Morpheme#split, the Kabosu.tokenize convenience wrapper,
+# split modes, Morpheme#split,
 # Dictionary.new / lookup, group_morphemes, and thread safety.
 #
 # Field-level correctness (that every surface, POS, reading, offset, etc. equals
@@ -49,46 +49,8 @@ class IntegrationTest < Minitest::Test
     assert_raises(ArgumentError) { m.split(mode: :x) }
     assert_raises(ArgumentError) { m.split(mode: "AB") }
     assert_raises(ArgumentError) { m.split(mode: 1) }
-  end
-
-  # ── Kabosu.tokenize convenience ──
-
-  def test_convenience_tokenize_returns_morpheme_list
-    result = Kabosu.tokenize("東京", tokenizer: @tok_c)
-    assert_instance_of Kabosu::MorphemeList, result
-  end
-
-  def test_convenience_tokenize_mode_a_and_c_differ
-    a = Kabosu.tokenize("東京都", tokenizer: @tok_a).size
-    c = Kabosu.tokenize("東京都", tokenizer: @tok_c).size
-    assert_operator a, :>, c
-  end
-
-  def test_convenience_tokenize_requires_explicit_tokenizer
-    assert_raises(ArgumentError) { Kabosu.tokenize("東京", tokenizer: "not-a-tokenizer") }
-    assert_raises(ArgumentError) { Kabosu.tokenize("東京") }
-  end
-
-  def test_convenience_tokenize_is_safe_across_threads_with_shared_tokenizer
-    threads = 8
-    iterations = 200
-    inputs = ["東京都に住んでいる", "大阪も好きだ", "食べました", "吾輩は猫である。"]
-    failures = Queue.new
-
-    workers = Array.new(threads) do |tid|
-      Thread.new do
-        iterations.times do |i|
-          text = inputs[(tid + i) % inputs.length]
-          surfaces = Kabosu.tokenize(text, tokenizer: @tok_c).surfaces.join
-          failures << "mismatch for #{text.inspect}: got #{surfaces.inspect}" unless surfaces == text
-        rescue StandardError => e
-          failures << "#{e.class}: #{e.message}"
-        end
-      end
-    end
-    workers.each(&:join)
-
-    assert failures.empty?, failures.size.times.map { failures.pop }.join("\n")
+    assert_raises(ArgumentError) { m.split }
+    refute_respond_to Kabosu, :tokenize
   end
 
   # ── Dictionary.new ──

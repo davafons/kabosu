@@ -103,6 +103,27 @@ sudachi.rs 0.7 changed the binary dictionary format, so a 0.6 setup needs three 
 
 Other visible changes: `Dictionary#lookup` normalizes the query first (`ｶﾎﾞｽ` finds カボス), joined numerals and katakana carry an OOV `word_id` instead of `4294967295`, and a custom config that names no `char.def`/`unk.def` falls back to the files built into sudachi.rs.
 
+## Upgrading to 0.7.0.2
+
+The fourth version number is kabosu's own; this release reworks the binding and changes some of its API. Tokenization output is the same. Details and the list of fixes are in [CHANGELOG.md](CHANGELOG.md).
+
+| Before | Now |
+|---|---|
+| `Tokenizer#mode # => "C"` | `# => :c`, the value `tokenizer(mode:)` takes. Strings (`"C"`, `"c"`) are accepted as input. |
+| `Tokenizer#fields # => ["surface", …]` | Symbols, one name per field; `synonym_group_id` is now `synonym_group_ids`, and `dictionary_form_word_id` is no longer listed. |
+| `m.split(mode: :a)` returned `[m]` when there was nothing to split | Returns an empty list (SudachiPy's default). Pass `add_single: true` for the old behaviour. `mode:` is now required. |
+| `Kabosu.tokenize(text, tokenizer: tok)` | Removed. Use `tok.tokenize(text)`. |
+| `Tokenizer#internal_cost` | Removed (it was the last call from any thread). Use `tok.tokenize(text).internal_cost`. |
+| `list.internal_cost = n` | Removed; it is read-only, and `nil` for lists that are not a tokenization. |
+| `m.reading_form`, `normalized_form`, `user_data`, `to_s` returned mutable Strings | Frozen, like `surface` and `dictionary_form`. Use `+m.reading_form` for a mutable copy. |
+| With `fields:`, `a_unit_split`, `word_structure`, `synonym_group_ids`, `split` … read the full entry anyway | They use only the fields that were loaded. No change without `fields:`. |
+| Parts of `m.split` had the parent's `total_cost` | They have sudachi.rs's value for split nodes, `2147483647`. |
+| `list.to_s # => "#<Kabosu::MorphemeList…>"` | The surfaces joined by spaces; `inspect` is unchanged. |
+| `Dictionary._new`, `#_create`, `Tokenizer#_tokenize`, `Kabosu::TokenBatch` | Private or gone; they were never public API. |
+| Errors re-raised from `RuntimeError` with a `cause` | Raised directly as the right `Kabosu::*Error`; a missing dictionary is always `DictionaryError`, whatever its path looks like. |
+
+`Dictionary#create` still works; `#tokenizer` is the preferred name.
+
 ## Dictionary management
 
 Rake tasks for managing Sudachi dictionaries:
@@ -144,7 +165,7 @@ tok_c.tokenize("東京都").first.split(mode: :a).surfaces  # => ["東京", "都
 
 A mode is `:a`, `:b` or `:c` (also `Kabosu::MODE_A/B/C`, or a String in either case); `Tokenizer#mode` returns the Symbol.
 
-`Morpheme#split` returns the morpheme itself when it has no finer split, so `list.flat_map { _1.split(mode: :a).to_a }` is the mode-A tokenization. Pass `add_single: false` for an empty list instead, which is SudachiPy's default.
+`Morpheme#split` returns an empty list for a morpheme with no finer split, as SudachiPy does. Pass `add_single: true` to get the morpheme itself instead: `list.flat_map { _1.split(mode: :a, add_single: true).to_a }` is the mode-A tokenization.
 
 ## Input limits and errors
 
