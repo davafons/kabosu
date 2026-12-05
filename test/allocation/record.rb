@@ -9,7 +9,7 @@ require_relative "workloads"
 
 dict = Kabosu::Dictionary.new(system_dict: Kabosu::Dictionary.path)
 toks = Allocation::Workloads.tokenizers(dict)
-edition = Allocation.dictionary_key
+edition = Allocation.baseline_key
 path = File.expand_path("baselines.yml", __dir__)
 
 recorded = File.exist?(path) ? YAML.load_file(path) : {}
@@ -28,9 +28,10 @@ Allocation::Workloads.all.each do |name, body|
 end
 
 File.write(path, <<~HEADER + recorded.to_yaml.sub(/\A---\n/, ""))
-  # Recorded by `rake alloc:record`. One block per dictionary edition: `full`
-  # segments differently from `core`, so their numbers are never compared and a
-  # missing block is a skip rather than a failure.
+  # Recorded by `rake alloc:record`. One block per dictionary and Ruby series:
+  # `full` segments differently from `core`, and another Ruby allocates
+  # differently, so their numbers are never compared and a missing block is a
+  # skip rather than a failure.
   #
   # Every number is objects allocated with the GC held off, and they are EXACT —
   # a re-run on the same machine reproduces them to the object, which the suite

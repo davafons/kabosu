@@ -11,9 +11,9 @@ require "yaml"
 # true or it is not, and no recorded number should be needed to say so.
 #
 # Tier 2 is recorded numbers for whole workloads, gated against
-# test/allocation/baselines.yml. Those are keyed by dictionary edition, because a
-# `full` dictionary segments differently from `core` and their numbers are never
-# comparable. A missing key is a SKIP, not a failure.
+# test/allocation/baselines.yml. Those are keyed by dictionary and Ruby series, because a
+# `full` dictionary segments differently from `core`, another Ruby allocates
+# differently, and such numbers are never comparable. A missing key is a SKIP, not a failure.
 #
 # Wall clock is deliberately absent and must never gate anything: on this workload
 # it swung by 5x purely from page-cache warming, while the object counts below
@@ -73,9 +73,9 @@ class AllocationTest < Minitest::Test
     skip "no baselines recorded yet: run `rake alloc:record`" unless File.exist?(BASELINES)
 
     recorded = YAML.load_file(BASELINES)
-    key = Allocation.dictionary_key
+    key = Allocation.baseline_key
     expected = recorded[key]
-    skip "no baseline recorded for the #{key} dictionary" if expected.nil?
+    skip "no baseline recorded for #{key}" if expected.nil?
 
     Allocation::Workloads.all.each do |name, body|
       want = expected[name]

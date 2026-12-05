@@ -128,6 +128,7 @@ class ErrorsTest < Minitest::Test
 
     assert_nil dict.pos_of(10**30)
     assert_nil dict.pos_of(-(10**30))
+    [1.5, "1", nil].each { |id| assert_raises(TypeError, id.inspect) { dict.pos_of(id) } }
     assert_raises(ArgumentError) { dict.oov_morpheme(10**30, "かぼす") }
     assert_raises(ArgumentError) { dict.oov_morpheme(-1, "かぼす") }
     assert_equal %w[東京。 大阪。], Kabosu.split_sentences("東京。大阪。", limit: 2**70)

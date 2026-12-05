@@ -180,12 +180,19 @@ class MorphemeTest < Minitest::Test
     sentence = "東京都に住んでいる"
     short = sentence * 222
     long = sentence * 1776 # just under the 49,149-byte limit
+    # Repeated until 50 ms of CPU time has gone by: one short lookup is far
+    # below the resolution of the CPU clock on some platforms (15 ms on
+    # Windows).
     cpu_time = lambda do |query|
-      Array.new(5) do
-        started = Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID)
+      clock = -> { Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID) }
+      started = clock.call
+      lookups = 0
+      loop do
         @dict.lookup(query)
-        Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID) - started
-      end.min
+        lookups += 1
+        spent = clock.call - started
+        break spent / lookups if spent >= 0.05
+      end
     end
 
     assert_equal @dict.lookup(sentence).map(&:surface), @dict.lookup(long).map(&:surface)

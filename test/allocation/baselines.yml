@@ -1,6 +1,7 @@
-# Recorded by `rake alloc:record`. One block per dictionary edition: `full`
-# segments differently from `core`, so their numbers are never compared and a
-# missing block is a skip rather than a failure.
+# Recorded by `rake alloc:record`. One block per dictionary and Ruby series:
+# `full` segments differently from `core`, and another Ruby allocates
+# differently, so their numbers are never compared and a missing block is a
+# skip rather than a failure.
 #
 # Every number is objects allocated with the GC held off, and they are EXACT —
 # a re-run on the same machine reproduces them to the object, which the suite
@@ -9,7 +10,7 @@
 #
 # A number moving in EITHER direction stops the build. Up is a regression; down
 # is an improvement nobody has locked in yet, so re-record to hold the new floor.
-full-20261015:
+full-20261015-ruby4.0:
   tokenize_only: 50
   realistic: 566
   group_surfaces: 335

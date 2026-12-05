@@ -27,6 +27,13 @@ module Allocation
     "#{edition}-#{version}"
   end
 
+  # What a recorded number belongs to: the dictionary and the Ruby series. The
+  # same workload allocates differently on another Ruby (594 objects on 3.1
+  # where 4.0 makes 566), which is Ruby's doing, not a regression.
+  def baseline_key
+    "#{dictionary_key}-ruby#{RUBY_VERSION[/\A\d+\.\d+/]}"
+  end
+
   # Run it until it repeats itself. The first passes warm process-wide state (the
   # POS cache, inline caches, fstring dedup), so a reading only counts once the
   # same work twice in a row costs the same. `stable: false` means the environment

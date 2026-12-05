@@ -247,8 +247,11 @@ impl RbDictionary {
     pub(crate) fn pos_of(
         ruby: &Ruby,
         rb_self: &Self,
-        pos_id: Integer,
+        pos_id: Value,
     ) -> Result<Option<RArray>, Error> {
+        // Not converted: 1.5 is not the id 1.
+        let pos_id = Integer::from_value(pos_id)
+            .ok_or_else(|| Error::new(ruby.exception_type_error(), "pos_id must be an Integer"))?;
         let table = rb_self.pos_table.array(ruby);
         // An id too large for any integer type is, like any other id out of
         // range, not one this dictionary has.
