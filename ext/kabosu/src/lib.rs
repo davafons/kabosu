@@ -61,6 +61,7 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     list_class.define_method("size", method!(RbMorphemeList::size, 0))?;
     list_class.define_method("internal_cost", method!(RbMorphemeList::internal_cost, 0))?;
     list_class.define_method("morpheme_at", method!(RbMorphemeList::morpheme_at, 1))?;
+    list_class.define_method("morphemes", method!(RbMorphemeList::morphemes, 0))?;
     list_class.define_method("surfaces", method!(RbMorphemeList::surfaces, 0))?;
     list_class.define_method(
         "group_morphemes",

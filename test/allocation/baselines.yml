@@ -10,6 +10,6 @@
 # A number moving in EITHER direction stops the build. Up is a regression; down
 # is an improvement nobody has locked in yet, so re-record to hold the new floor.
 full-20261015:
-  tokenize_only: 75
-  realistic: 666
-  group_surfaces: 385
+  tokenize_only: 50
+  realistic: 566
+  group_surfaces: 335

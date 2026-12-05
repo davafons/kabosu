@@ -24,17 +24,51 @@ class TokenizerTest < Minitest::Test
     assert_instance_of Kabosu::MorphemeList, @tok_c.tokenize("東京")
   end
 
+  # Records what a MorphemeList asks of the native result behind it.
+  class SpiedResult
+    attr_reader :asked
+
+    def initialize(native)
+      @native = native
+      @asked = []
+    end
+
+    %i[size internal_cost surfaces group_morphemes morphemes].each do |name|
+      define_method(name) do
+        @asked << name
+        @native.public_send(name)
+      end
+    end
+
+    def morpheme_at(index)
+      @asked << [:morpheme_at, index]
+      @native.morpheme_at(index)
+    end
+  end
+
   def test_tokenize_morpheme_list_is_lazy
-    list = @tok_c.tokenize("東京都に住んでいる")
-    cache = list.instance_variable_get(:@morphemes)
-    assert cache.all?(&:nil?), "expected lazy cache to be empty before first access"
+    result = SpiedResult.new(@tok_c.tokenize("東京都に住んでいる").instance_variable_get(:@native))
+    list = Kabosu::MorphemeList.new(result)
+    made = -> { result.asked.grep_v(Symbol) + result.asked.grep(:morphemes) }
 
     list.surfaces
-    assert cache.all?(&:nil?), "surfaces should not force morpheme hydration"
+    list.size
+    list.to_text
+    list.inspect
+    assert_empty made.call, "the bulk readers should not make Morpheme objects"
 
     first = list[0]
     assert_instance_of Kabosu::Morpheme, first
     assert_same first, list[0], "expected morphemes to be memoized per index"
+    assert_same first, list.first
+    assert_equal [[:morpheme_at, 0]], made.call, "asking for one morpheme should make exactly one"
+
+    # Iterating makes the rest in one call, and keeps the one already handed out.
+    assert_same first, list.to_a.first
+    assert_same first, list.each.next
+    assert_same list.to_a[3], list[3]
+    assert_same list.to_a.last, list.map { _1 }.last
+    assert_equal [[:morpheme_at, 0], :morphemes], made.call
   end
 
   def test_tokenize_rejects_non_string_input

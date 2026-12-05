@@ -102,6 +102,16 @@ impl RbMorphemeList {
         (index < rb_self.list.len()).then(|| RbMorpheme::listed(rb_self, index))
     }
 
+    /// Every morpheme at once: one call instead of one per index when a list
+    /// is iterated.
+    pub(crate) fn morphemes(ruby: &Ruby, rb_self: Obj<Self>) -> Result<RArray, Error> {
+        let morphemes = ruby.ary_new_capa(rb_self.list.len());
+        for index in 0..rb_self.list.len() {
+            morphemes.push(RbMorpheme::listed(rb_self, index))?;
+        }
+        Ok(morphemes)
+    }
+
     pub(crate) fn surfaces(ruby: &Ruby, rb_self: &Self) -> Result<RArray, Error> {
         let surfaces = ruby.ary_new_capa(rb_self.list.len());
         for morpheme in rb_self.list.iter() {

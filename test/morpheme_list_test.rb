@@ -63,7 +63,76 @@ class MorphemeListTest < Minitest::Test
     assert_equal "に", @list[-1].surface
   end
 
+  def test_bracket_access_out_of_range_is_nil
+    assert_nil @list[3]
+    assert_nil @list[-4]
+    assert_nil Kabosu::MorphemeList.new([])[0]
+  end
+
+  def test_bracket_access_with_ranges_and_lengths_matches_array
+    [[0, 2], [1, 5], [3, 1], [4, 1], [-2, 2], [0, 0]].each do |start, length|
+      assert_same_slice @morphemes[start, length], @list[start, length], "list[#{start}, #{length}]"
+    end
+    [0..1, 1.., ..-2, 0...0, 5..6, -2..].each do |range|
+      assert_same_slice @morphemes[range], @list[range], "list[#{range}]"
+    end
+    assert_equal @morphemes.slice(1, 2), @list.slice(1, 2)
+  end
+
+  def test_first_and_last
+    assert_equal @morphemes.first, @list.first
+    assert_equal @morphemes.last, @list.last
+    assert_equal @morphemes.first(2), @list.first(2)
+    assert_equal @morphemes.last(2), @list.last(2)
+    assert_equal @morphemes, @list.first(10)
+    assert_equal @morphemes, @list.last(10)
+    assert_empty @list.first(0)
+    assert_raises(ArgumentError) { @list.first(-1) }
+    assert_raises(ArgumentError) { @list.last(-1) }
+    assert_nil Kabosu::MorphemeList.new([]).first
+    assert_nil Kabosu::MorphemeList.new([]).last
+  end
+
+  def test_length_and_empty
+    assert_equal 3, @list.length
+    assert_equal 3, @list.count
+    refute_empty @list
+    assert_empty Kabosu::MorphemeList.new([])
+  end
+
+  def test_each_returns_self_with_a_block_and_a_sized_enumerator_without
+    assert_same(@list, @list.each { nil })
+
+    enum = @list.each
+    assert_kind_of Enumerator, enum
+    assert_equal 3, enum.size
+    assert_equal @morphemes, enum.to_a
+  end
+
+  def test_to_a_is_a_fresh_array
+    array = @list.to_a
+    array.clear
+
+    assert_equal @morphemes, @list.to_a
+  end
+
+  def test_internal_cost_is_read_only
+    assert_nil @list.internal_cost
+    assert_equal 42, Kabosu::MorphemeList.new(@morphemes, internal_cost: 42).internal_cost
+    refute_respond_to @list, :internal_cost=
+  end
+
   # ── Convenience methods ──
+
+  def test_to_s_separates_surfaces_with_spaces
+    assert_equal "東京 都 に", @list.to_s
+    assert_equal "東京 都 に", "#{@list}" # rubocop:disable Style/RedundantInterpolation
+    assert_equal "", Kabosu::MorphemeList.new([]).to_s
+  end
+
+  def test_to_text_joins_surfaces
+    assert_equal "東京都に", @list.to_text
+  end
 
   def test_surfaces
     assert_equal %w[東京 都 に], @list.surfaces
@@ -92,8 +161,8 @@ class MorphemeListTest < Minitest::Test
   def test_group_morphemes_delegates_to_source_when_available
     # The mock intentionally defines a `size` member mirroring the lazy source.
     # rubocop:disable Lint/StructNewOverride
-    source = Struct.new(:morpheme_at, :size, :surfaces, :group_morphemes, :internal_cost)
-                   .new(nil, 0, [], [["from_source"]], nil)
+    source = Struct.new(:morpheme_at, :morphemes, :size, :surfaces, :group_morphemes, :internal_cost)
+                   .new(nil, [], 0, [], [["from_source"]], nil)
     # rubocop:enable Lint/StructNewOverride
 
     list = Kabosu::MorphemeList.new(source)
@@ -142,5 +211,17 @@ class MorphemeListTest < Minitest::Test
     assert_equal 3, surfaces.size
     assert_includes surfaces, "ながら"
     assert_includes surfaces, "働く"
+  end
+
+  private
+
+  # Array answers nil for a slice that starts past its end, and so must the
+  # list: assert_equal is not for nil.
+  def assert_same_slice(expected, actual, message)
+    if expected.nil?
+      assert_nil actual, message
+    else
+      assert_equal expected, actual, message
+    end
   end
 end

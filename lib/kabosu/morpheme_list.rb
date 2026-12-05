@@ -1,70 +1,75 @@
 module Kabosu
+  # An ordered list of morphemes: the result of Tokenizer#tokenize,
+  # Dictionary#lookup or Morpheme#split, or any Array of morphemes.
+  #
+  # A list that comes from the analyzer is lazy. The analysis result lives in
+  # native memory and Morpheme objects are only made when asked for: one for
+  # `list[i]`, all of them when the list is iterated, and none by the bulk
+  # readers such as #surfaces. An index always answers with the same object.
   class MorphemeList
     include Enumerable
 
-    attr_accessor :internal_cost
+    # The lattice path cost of a tokenization; nil for any other list.
+    attr_reader :internal_cost
 
-    def initialize(source_or_morphemes, internal_cost: nil)
-      @source = source_or_morphemes if lazy_source?(source_or_morphemes)
-      @morphemes = @source ? Array.new(@source.size) : source_or_morphemes
-      @internal_cost = internal_cost || @source&.internal_cost
-    end
-
-    def each(&block)
-      return enum_for(:each) unless block
-
-      if @source
-        i = 0
-        while i < size
-          block.call(fetch(i))
-          i += 1
-        end
+    # source is an Array of morphemes, or a native analysis result.
+    def initialize(source, internal_cost: nil)
+      if source.respond_to?(:morpheme_at)
+        @native = source
+        @size = source.size
+        @internal_cost = internal_cost || source.internal_cost
       else
-        @morphemes.each(&block)
+        @morphemes = source.to_a
+        @size = @morphemes.size
+        @internal_cost = internal_cost
       end
     end
 
-    def [](index)
-      return to_a[index] if index.is_a?(Range)
-
-      idx = normalize_index(index)
-      return nil if idx.nil?
-
-      fetch(idx)
-    end
-
-    def first(n = nil)
-      return self[0] unless n
-
-      n = Integer(n)
-      raise ArgumentError, "negative array size" if n.negative?
-
-      limit = [n, size].min
-      (0...limit).map { fetch(_1) }
-    end
-
-    def last(n = nil)
-      return self[-1] unless n
-
-      n = Integer(n)
-      raise ArgumentError, "negative array size" if n.negative?
-
-      start = [size - n, 0].max
-      (start...size).map { fetch(_1) }
-    end
-
-    def size
-      @morphemes.size
-    end
+    attr_reader :size
+    alias length size
 
     def empty?
-      @morphemes.empty?
+      @size.zero?
+    end
+
+    def each
+      return enum_for(:each) { @size } unless block_given?
+
+      morphemes.each { yield _1 }
+      self
+    end
+
+    # Like Array#[]: `list[i]` is one morpheme (or nil), while `list[range]`
+    # and `list[start, length]` are an Array of them.
+    def [](index, length = nil)
+      return to_a[index, length] if length
+      return to_a[index] unless index.is_a?(Integer)
+
+      index += @size if index.negative?
+      morpheme_at(index) if index.between?(0, @size - 1)
+    end
+    alias slice []
+
+    def first(count = nil)
+      return self[0] unless count
+      raise ArgumentError, "negative array size" if count.negative?
+
+      self[0, count]
+    end
+
+    def last(count = nil)
+      return self[-1] unless count
+      raise ArgumentError, "negative array size" if count.negative?
+
+      self[[@size - count, 0].max, count]
+    end
+
+    def to_a
+      morphemes.dup
     end
 
     def surfaces
-      return @source.surfaces if @source.respond_to?(:surfaces)
-
-      map(&:surface)
+      @native ? @native.surfaces : map(&:surface)
     end
 
     def readings
@@ -87,58 +92,32 @@ module Kabosu
       map(&:synonym_group_ids)
     end
 
-    # Joins all surfaces back into the original text (no spaces, for Japanese text).
+    # The surfaces joined back into the text they were cut from.
     def to_text
       surfaces.join
     end
 
-    # jpdb-style grouping performed natively in Rust when backed by a lazy
-    # source. Falls back to a Ruby implementation for already-materialized
-    # lists so the method is always safe to call.
-    def group_morphemes
-      return @source.group_morphemes if @source.respond_to?(:group_morphemes)
+    # The surfaces separated by spaces (wakati-gaki), as SudachiPy prints a list.
+    def to_s
+      surfaces.join(" ")
+    end
 
-      groups = []
-      each do |m|
-        last = groups.last
-        if last && content_word?(last.first) && extends_group?(m, last.last)
-          last << m
+    # jpdb-style grouping: each content word together with the inflectional
+    # suffixes and auxiliaries that cling to it, as an Array of Arrays of
+    # morphemes. Done natively for analyzer results; the Ruby version below
+    # gives the same answer for any other list.
+    def group_morphemes
+      return @native.group_morphemes if @native
+
+      each_with_object([]) do |morpheme, groups|
+        group = groups.last
+        if group && content_word?(group.first) && extends_group?(morpheme, group.last)
+          group << morpheme
         else
-          groups << [m]
+          groups << [morpheme]
         end
       end
-      groups
     end
-
-    private
-
-    def content_word?(morpheme)
-      !%w[助詞 助動詞 補助記号 記号 空白].include?(morpheme.part_of_speech.first)
-    end
-
-    def extends_group?(morpheme, prev = nil)
-      pos = morpheme.part_of_speech
-      pos1 = pos[0]
-      pos1 == "助動詞" ||
-        (pos1 == "助詞" && !clause_boundary?(morpheme) &&
-         (pos[1] == "接続助詞" ||
-          (pos[1] == "副助詞" && prev && %w[動詞 形容詞 形状詞].include?(prev.part_of_speech[0])))) ||
-        (pos1 == "動詞" && pos[1] == "非自立可能" &&
-         prev && prev.part_of_speech[0] == "助詞" && %w[て で].include?(prev.surface))
-    end
-
-    def clause_boundary?(morpheme)
-      return false unless morpheme
-
-      pos = morpheme.part_of_speech
-      return true if pos[0] == "助詞" &&
-                     %w[ながら たら ば と のに から ので けれど けど つつ なり や か かどうか とも].include?(morpheme.surface)
-      return true if pos[0] == "助詞" && pos[1] == "接続助詞" && morpheme.surface == "が"
-
-      false
-    end
-
-    public
 
     # Filter morphemes by POS. Accepts a PosMatcher or an array pattern.
     # Returns a new MorphemeList with only matching morphemes.
@@ -147,29 +126,39 @@ module Kabosu
     #   list.select_pos(["名詞", "固有名詞"])
     #
     def select_pos(matcher_or_pattern)
-      matcher = coerce_to_matcher(matcher_or_pattern)
-      self.class.new(matcher.filter(to_a))
+      self.class.new(coerce_to_matcher(matcher_or_pattern).filter(self))
     end
 
     # Inverse of select_pos. Returns a new MorphemeList excluding matching morphemes.
     def reject_pos(matcher_or_pattern)
-      matcher = coerce_to_matcher(matcher_or_pattern)
-      self.class.new(matcher.reject(to_a))
-    end
-
-    def to_a
-      return @morphemes.dup unless @source
-
-      (0...size).map { fetch(_1) }
+      self.class.new(coerce_to_matcher(matcher_or_pattern).reject(self))
     end
 
     def inspect
-      base = "#<Kabosu::MorphemeList (#{size} morphemes)"
-      base += " cost=#{@internal_cost}" if @internal_cost
-      base + ": #{surfaces.join(" | ")}>"
+      cost = " cost=#{@internal_cost}" if @internal_cost
+      "#<Kabosu::MorphemeList (#{@size} morphemes)#{cost}: #{surfaces.join(" | ")}>"
     end
 
     private
+
+    # index must be within 0...size.
+    def morpheme_at(index)
+      return @morphemes[index] if @complete || !@native
+
+      (@morphemes ||= Array.new(@size))[index] ||= @native.morpheme_at(index)
+    end
+
+    # Every morpheme, made in one native call. Morphemes that were already
+    # handed out one by one stay the objects they were.
+    def morphemes
+      return @morphemes if @complete || !@native
+
+      already_made = @morphemes
+      @morphemes = @native.morphemes
+      already_made&.each_with_index { |morpheme, index| @morphemes[index] = morpheme if morpheme }
+      @complete = true
+      @morphemes
+    end
 
     def coerce_to_matcher(matcher_or_pattern)
       case matcher_or_pattern
@@ -182,24 +171,40 @@ module Kabosu
       end
     end
 
-    def lazy_source?(obj)
-      obj.respond_to?(:morpheme_at) && obj.respond_to?(:size) && obj.respond_to?(:surfaces)
+    # ── group_morphemes: mirrors ext/kabosu/src/grouping.rs ──
+
+    FUNCTION_WORDS = %w[助詞 助動詞 補助記号 記号 空白].freeze
+    INFLECTING_WORDS = %w[動詞 形容詞 形状詞].freeze
+    CLAUSE_BOUNDARY_PARTICLES = %w[ながら たら ば と のに から ので けれど けど つつ なり や か かどうか とも].freeze
+    private_constant :FUNCTION_WORDS, :INFLECTING_WORDS, :CLAUSE_BOUNDARY_PARTICLES
+
+    def content_word?(morpheme)
+      !FUNCTION_WORDS.include?(morpheme.part_of_speech[0])
     end
 
-    def normalize_index(index)
-      return nil if size.zero?
+    def extends_group?(morpheme, prev)
+      pos = morpheme.part_of_speech
+      case pos[0]
+      when "助動詞"
+        true
+      when "助詞"
+        return false if clause_boundary?(morpheme)
 
-      idx = Integer(index)
-      idx += size if idx.negative?
-      return nil if idx.negative? || idx >= size
-
-      idx
+        # 副助詞 clings to a preceding verb/adjective (e.g. たり/だり)
+        pos[1] == "接続助詞" || (pos[1] == "副助詞" && INFLECTING_WORDS.include?(prev.part_of_speech[0]))
+      when "動詞"
+        # te-form auxiliary chain: て/で + いる/ある/くる/etc.
+        pos[1] == "非自立可能" && prev.part_of_speech[0] == "助詞" && %w[て で].include?(prev.surface)
+      else
+        false
+      end
     end
 
-    def fetch(idx)
-      return @morphemes[idx] unless @source
-
-      @morphemes[idx] ||= @source.morpheme_at(idx)
+    # Whether a particle starts a new clause rather than attaching to the word
+    # before it. Contrastive が (接続助詞) does, unlike subject が (格助詞).
+    def clause_boundary?(particle)
+      CLAUSE_BOUNDARY_PARTICLES.include?(particle.surface) ||
+        (particle.part_of_speech[1] == "接続助詞" && particle.surface == "が")
     end
   end
 end
