@@ -4,10 +4,11 @@
 //
 // Emits JSON Lines on stdout: one object per morpheme, in tokenization order,
 // tagged with the 0-based index of its source line within the corpus (comments
-// and blank lines excluded). Field extraction mirrors
-// ext/kabosu/src/morpheme.rs exactly — including the OOV / negative-dictionary
-// fallbacks kabosu applies to word-info fields — so that a field-by-field
-// equality check against kabosu is a true conformance test.
+// and blank lines excluded). Each field is what the kabosu accessor of the same
+// name documents (ext/kabosu/src/morpheme.rs): for instance, -1 as the
+// dictionary-form word id of an OOV word or of a word that is its own
+// dictionary form. That makes a field-by-field equality check against kabosu a
+// true conformance test.
 
 use std::env;
 use std::fs;
@@ -33,7 +34,7 @@ fn parse_mode(s: &str) -> Mode {
     }
 }
 
-// Word-info fields, mirroring kabosu's LazyWordFields + resolve_word_fields.
+// Word-info fields, read straight from the lexicon.
 struct WordFields {
     synonym_group_ids: Vec<i32>,
     dictionary_form_word_id: i64,

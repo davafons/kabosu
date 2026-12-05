@@ -1,5 +1,6 @@
 require_relative "test_helper"
 require_relative "conformance/corpus_helper"
+require_relative "parity/records"
 require "kabosu"
 require "json"
 
@@ -23,8 +24,7 @@ require "json"
 class ParityTest < Minitest::Test
   include RequiresDictionary
 
-  FIXTURES_DIR = File.expand_path("parity/fixtures", __dir__)
-  META_PATH = File.join(FIXTURES_DIR, "meta.json")
+  FIXTURES_DIR = ParityFixtures::DIR
 
   # Fields with identical meaning in both bindings: SudachiPy key => kabosu method.
   SHARED_FIELDS = {
@@ -56,18 +56,10 @@ class ParityTest < Minitest::Test
 
   def setup
     super
-    unless File.exist?(META_PATH)
-      skip "No SudachiPy fixtures. Run: test/parity/setup.sh && ruby -Ilib test/parity/generate.rb"
-    end
+    @entry, reason = ParityFixtures.dictionary
+    skip reason unless @entry
 
-    @meta = JSON.parse(File.read(META_PATH))
-    @entry = Kabosu::Dictionary.list.find { _1[:edition] == @meta["dict_edition"] }
-    skip "Parity dict edition '#{@meta["dict_edition"]}' not installed" unless @entry
-
-    if @entry[:version] != @meta["dict_version"]
-      skip "Dictionary drift: fixtures=#{@meta["dict_version"]} installed=#{@entry[:version]}; regenerate fixtures"
-    end
-    if ConformanceCorpus.sha256 != @meta["corpus_sha256"]
+    if ConformanceCorpus.sha256 != ParityFixtures.meta["corpus_sha256"]
       skip "Corpus changed since fixtures were generated; regenerate fixtures"
     end
 
@@ -99,7 +91,7 @@ class ParityTest < Minitest::Test
   end
 
   def assert_parity(mode)
-    tokenizer = @dict.create(mode: mode.downcase.to_sym)
+    tokenizer = @dict.tokenizer(mode: mode)
     expected_by_line = sudachipy_by_line(mode)
     corpus = ConformanceCorpus.lines
 

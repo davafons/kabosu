@@ -3,6 +3,8 @@
   "dict_edition": "core",
   "dict_version": "20261015",
   "corpus_sha256": "6c2bf11f7385b7f41457242ec5e182aac0b763242b3c7feca5aa6c571fc7fdab",
+  "cases_sha256": "d02aa84c11278a83b42896aafff57847430df5a365ceea8b2b013a76d4706e3f",
+  "user_dict_sha256": "4739321935e1ff2eebc221ed0ee000649347b3b6f52c9b6d997af321781cf192",
   "modes": [
     "A",
     "B",

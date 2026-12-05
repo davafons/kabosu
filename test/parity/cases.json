@@ -1,0 +1,278 @@
+{
+  "_comment": "Inputs for the SudachiPy feature-parity suite (test/parity_features_test.rb). A text is a string, or {repeat, times, suffix} for texts too long to write out. After editing, regenerate the fixtures: ruby -Ilib test/parity/generate.rb",
+  "tokenize": [
+    "",
+    "ｶﾎﾞｽは果物です",
+    "ｺﾝﾋﾟｭｰﾀｰｳｲﾙｽ",
+    "ﾃﾞｼﾞﾀﾙｶﾒﾗを買った",
+    "ｱﾊﾟｰﾄ２０３号室",
+    "今日は😀楽しい🎉",
+    "𠮷野家で🍣を食べた",
+    "👨‍👩‍👧‍👦家族と🇯🇵日本",
+    "𩸽と𠀋",
+    "東京 都",
+    "　全角　スペース　",
+    "一行目\n二行目\r\n三行目",
+    "\tタブ\t区切り",
+    "   ",
+    "\n",
+    "行末の空白  \n",
+    "コンピュータ〜〜ウイルス",
+    "徳島（とくしま）県庁",
+    "ＡＢＣ株式会社",
+    "㍿と①②③",
+    "がぎぐ",
+    "caféでコーヒー",
+    "ｶﾞｷﾞｸﾞｹﾞｺﾞ",
+    "ｳﾞｧｲｵﾘﾝ",
+    "１２３４５６７８９０円",
+    "Sudachi.rs v0.7.0 を使う",
+    "https://example.com/path?q=1 を開く",
+    "ー〜ーー",
+    {
+      "repeat": "吾輩は猫である。名前はまだ無い。",
+      "times": 1023,
+      "suffix": ""
+    },
+    {
+      "repeat": "あ",
+      "times": 16383,
+      "suffix": ""
+    },
+    {
+      "repeat": "a",
+      "times": 49149,
+      "suffix": ""
+    },
+    {
+      "repeat": "a",
+      "times": 49150,
+      "suffix": ""
+    },
+    {
+      "repeat": "あ",
+      "times": 16384,
+      "suffix": ""
+    }
+  ],
+  "split": [
+    "東京都に住んでいる",
+    "国会議事堂前駅",
+    "ｺﾝﾋﾟｭｰﾀｰｳｲﾙｽ",
+    "ﾃﾞｼﾞﾀﾙｶﾒﾗ",
+    "コンピュータ〜〜ウイルス",
+    "徳島（とくしま）県庁",
+    "ＡＢＣ株式会社",
+    "選挙管理委員会の委員長",
+    "新型コロナウイルス感染症対策本部",
+    "東京スカイツリーと大阪城公園",
+    "今日は😀楽しい🎉",
+    "zzz",
+    ""
+  ],
+  "lookup": [
+    "東京都",
+    "東京",
+    "ｶﾎﾞｽ",
+    "ＡＢＣ",
+    "コンピュータ〜〜",
+    "すだち",
+    "食べる",
+    "の",
+    "zzzzzz",
+    "",
+    "😀",
+    "国会議事堂"
+  ],
+  "lookup_all_entries": [
+    "東京都",
+    "ｶﾎﾞｽ",
+    "カボス",
+    "zzzzzz"
+  ],
+  "normalize": [
+    "ｶﾎﾞｽ ＡＢＣ コンピュータ〜〜",
+    "",
+    "徳島（とくしま）県庁",
+    "ｶﾞｷﾞｸﾞｹﾞｺﾞ",
+    "㍿と①②③",
+    "Ｓｕｄａｃｈｉ　ＲＳ",
+    "がぎ",
+    "一行目\n二行目",
+    "😀🎉"
+  ],
+  "oov": [
+    {
+      "pos": [
+        "名詞",
+        "普通名詞",
+        "一般",
+        "*",
+        "*",
+        "*"
+      ],
+      "surface": "ズィーガン"
+    },
+    {
+      "pos": [
+        "名詞",
+        "普通名詞",
+        "一般",
+        "*",
+        "*",
+        "*"
+      ],
+      "surface": "ズィーガン",
+      "reading": "ジーガン"
+    },
+    {
+      "pos": [
+        "動詞",
+        "一般",
+        "*",
+        "*",
+        "五段-ラ行",
+        "終止形-一般"
+      ],
+      "surface": "ググる",
+      "reading": "ググル",
+      "normalized_form": "ぐぐる",
+      "dictionary_form": "ググる"
+    },
+    {
+      "pos": [
+        "名詞",
+        "固有名詞",
+        "一般",
+        "*",
+        "*",
+        "*"
+      ],
+      "surface": "😀",
+      "normalized_form": "笑顔"
+    },
+    {
+      "pos": [
+        "名詞",
+        "普通名詞",
+        "一般",
+        "*",
+        "*",
+        "*"
+      ],
+      "surface": ""
+    }
+  ],
+  "fields": [
+    [
+      "surface"
+    ],
+    [
+      "pos"
+    ],
+    [
+      "surface",
+      "pos_id"
+    ],
+    [
+      "normalized_form"
+    ],
+    [
+      "dictionary_form"
+    ],
+    [
+      "reading_form"
+    ],
+    [
+      "surface",
+      "reading_form",
+      "synonym_group_ids"
+    ],
+    [
+      "word_structure"
+    ],
+    [
+      "split_a"
+    ],
+    [
+      "split_b"
+    ],
+    [
+      "user_data"
+    ],
+    [
+      "surface",
+      "pos",
+      "normalized_form",
+      "dictionary_form",
+      "reading_form",
+      "word_structure",
+      "split_a",
+      "split_b",
+      "synonym_group_ids",
+      "user_data"
+    ]
+  ],
+  "fields_texts": [
+    "東京都に住んでいる",
+    "国会議事堂前駅で附属の本を読んだ",
+    "ｺﾝﾋﾟｭｰﾀｰｳｲﾙｽとzzz"
+  ],
+  "pos_matcher": [
+    [
+      [
+        "名詞"
+      ]
+    ],
+    [
+      [
+        "名詞",
+        "固有名詞"
+      ]
+    ],
+    [
+      [
+        "動詞"
+      ],
+      [
+        "形容詞"
+      ]
+    ],
+    [
+      [
+        null,
+        "格助詞"
+      ]
+    ],
+    [
+      [
+        null,
+        null,
+        null,
+        null,
+        null,
+        "終止形-一般"
+      ]
+    ],
+    [
+      [
+        "名詞",
+        "普通名詞",
+        "一般",
+        "*",
+        "*",
+        "*"
+      ]
+    ]
+  ],
+  "user_dict_texts": [
+    "ズィーガンボルトとカボス協会",
+    "カボスまつりは楽しい",
+    "東京都に住んでいる"
+  ],
+  "user_dict_lookup": [
+    "カボス協会",
+    "カボスまつり",
+    "ズィーガンボルト"
+  ]
+}
