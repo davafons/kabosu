@@ -66,7 +66,7 @@ class IntegrationTest < Minitest::Test
   end
 
   def test_dictionary_new_with_invalid_path_raises
-    assert_raises(Kabosu::DictionaryError) { Kabosu::Dictionary.new(system_dict: "/nonexistent/system.dic") }
+    assert_raises(Kabosu::DictionaryError) { Kabosu::Dictionary.new(system_dict: File.expand_path("/nonexistent/system.dic")) }
   end
 
   # ── Dictionary lookup ──
