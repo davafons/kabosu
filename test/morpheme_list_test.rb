@@ -160,10 +160,8 @@ class MorphemeListTest < Minitest::Test
 
   def test_group_morphemes_delegates_to_source_when_available
     # The mock intentionally defines a `size` member mirroring the lazy source.
-    # rubocop:disable Lint/StructNewOverride
-    source = Struct.new(:morpheme_at, :morphemes, :size, :surfaces, :group_morphemes, :internal_cost)
+    source = Struct.new(:morpheme_at, :morphemes, :size, :surfaces, :group_morphemes, :internal_cost) # rubocop:disable Lint/StructNewOverride
                    .new(nil, [], 0, [], [["from_source"]], nil)
-    # rubocop:enable Lint/StructNewOverride
 
     list = Kabosu::MorphemeList.new(source)
     result = list.group_morphemes

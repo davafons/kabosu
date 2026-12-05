@@ -17,6 +17,12 @@ class ErrorsTest < Minitest::Test
     @tok = @dict.create
   end
 
+  # An absolute path that does not exist, on every platform: on Windows
+  # "/nonexistent" is drive-relative, which upstream reports as a config error.
+  def missing(name)
+    File.expand_path(name, "/nonexistent")
+  end
+
   def test_error_hierarchy
     assert_equal StandardError, Kabosu::Error.superclass
     [Kabosu::ConfigError, Kabosu::DictionaryError, Kabosu::LookupError,
@@ -28,7 +34,7 @@ class ErrorsTest < Minitest::Test
   # ── Dictionary.new ──
 
   def test_a_missing_config_file_is_a_config_error
-    error = assert_raises(Kabosu::ConfigError) { Kabosu::Dictionary.new(config: "/nonexistent/sudachi.json") }
+    error = assert_raises(Kabosu::ConfigError) { Kabosu::Dictionary.new(config: missing("sudachi.json")) }
     assert_match(%r{/nonexistent/sudachi\.json}, error.message)
   end
 
@@ -45,20 +51,21 @@ class ErrorsTest < Minitest::Test
     Dir.mktmpdir do |dir|
       config = File.join(dir, "sudachi.json")
       File.write(config, JSON.generate(JSON.parse(File.read(Kabosu::Dictionary::DEFAULT_CONFIG_PATH))
-                                           .merge("systemDict" => "/nonexistent/system.dic")))
+                                           .merge("systemDict" => missing("system.dic"))))
 
       assert_raises(Kabosu::ConfigError) { Kabosu::Dictionary.new(config: config) }
     end
   end
 
   def test_a_missing_system_dictionary_is_a_dictionary_error
-    assert_raises(Kabosu::DictionaryError) { Kabosu::Dictionary.new(system_dict: "/nonexistent/system.dic") }
+    assert_raises(Kabosu::DictionaryError) { Kabosu::Dictionary.new(system_dict: missing("system.dic")) }
   end
 
   # These paths used to be classified as ConfigError because the message
   # mentioned "config" or "json".
   def test_the_class_does_not_depend_on_what_the_path_looks_like
-    %w[/home/someone/.config/kabosu/system.dic /tmp/setting.json/system.dic /srv/json/system.dic].each do |path|
+    %w[/home/someone/.config/kabosu/system.dic /tmp/setting.json/system.dic /srv/json/system.dic].each do |unix_path|
+      path = File.expand_path(unix_path)
       assert_raises(Kabosu::DictionaryError, path) { Kabosu::Dictionary.new(system_dict: path) }
     end
   end
@@ -85,7 +92,7 @@ class ErrorsTest < Minitest::Test
 
   def test_a_missing_user_dictionary_is_a_dictionary_error
     assert_raises(Kabosu::DictionaryError) do
-      Kabosu::Dictionary.new(system_dict: @system, user_dicts: ["/nonexistent/user.dic"])
+      Kabosu::Dictionary.new(system_dict: @system, user_dicts: [missing("user.dic")])
     end
   end
 
@@ -99,7 +106,7 @@ class ErrorsTest < Minitest::Test
       not_a_dictionary = File.join(dir, "user.dic")
       File.write(not_a_dictionary, "not a dictionary")
 
-      ["/nonexistent/user.dic", not_a_dictionary].each do |user_dict|
+      [missing("user.dic"), not_a_dictionary].each do |user_dict|
         assert_raises(Kabosu::DictionaryError, user_dict) do
           Kabosu::Dictionary.new(config: config, user_dicts: [user_dict])
         end
@@ -113,10 +120,10 @@ class ErrorsTest < Minitest::Test
     Dir.mktmpdir do |dir|
       config = File.join(dir, "sudachi.json")
       File.write(config, JSON.generate(JSON.parse(File.read(Kabosu::Dictionary::DEFAULT_CONFIG_PATH))
-                                           .merge("systemDict" => "/nonexistent/system.dic")))
+                                           .merge("systemDict" => missing("system.dic"))))
 
       assert_raises(Kabosu::ConfigError) do
-        Kabosu::Dictionary.new(config: config, user_dicts: ["/nonexistent/user.dic"])
+        Kabosu::Dictionary.new(config: config, user_dicts: [missing("user.dic")])
       end
     end
   end
@@ -196,7 +203,7 @@ class ErrorsTest < Minitest::Test
 
   def test_split_sentences_with_a_bad_checker_dictionary_is_a_sentence_split_error
     assert_raises(Kabosu::SentenceSplitError) do
-      Kabosu.split_sentences("東京。", with_checker: true, dictionary: "/nonexistent/system.dic")
+      Kabosu.split_sentences("東京。", with_checker: true, dictionary: missing("system.dic"))
     end
   end
 
@@ -206,10 +213,10 @@ class ErrorsTest < Minitest::Test
       csv = File.expand_path("fixtures/user_dict.csv", __dir__)
 
       assert_raises(Kabosu::DictionaryError) do
-        Kabosu.build_user_dict("/nonexistent/words.csv", output: output, system_dict: @system)
+        Kabosu.build_user_dict(missing("words.csv"), output: output, system_dict: @system)
       end
       assert_raises(Kabosu::DictionaryError) do
-        Kabosu.build_user_dict(csv, output: output, system_dict: "/nonexistent/system.dic")
+        Kabosu.build_user_dict(csv, output: output, system_dict: missing("system.dic"))
       end
     end
   end
